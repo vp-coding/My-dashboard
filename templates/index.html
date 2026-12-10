@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NSE Participant OI Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1d2330; --muted:#6b7280; --line:#e5e7eb;
+          --bull:#15803d; --bullbg:#dcfce7; --bear:#b91c1c; --bearbg:#fee2e2; --neu:#525252; --neubg:#eeeeee; --accent:#2563eb; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; padding:16px 20px; background:var(--card); border-bottom:1px solid var(--line); }
+  h1 { font-size:18px; margin:0; }
+  .sub { color:var(--muted); font-size:13px; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:10px 18px; font-size:14px; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.6; cursor:wait; }
+  select { padding:9px; border-radius:8px; border:1px solid var(--line); font-size:14px; }
+  main { padding:16px 20px; max-width:1300px; margin:auto; }
+  .grid { display:grid; gap:14px; }
+  .g4 { grid-template-columns:repeat(auto-fit,minmax(400px,1fr)); }
+  .g4 .card { overflow-x:auto; }
+  .g2 { grid-template-columns:repeat(auto-fit,minmax(420px,1fr)); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+  .card h3 { margin:0 0 8px; font-size:14px; color:var(--muted); font-weight:600; }
+  .big { font-size:26px; font-weight:700; }
+  .pill { display:inline-block; padding:3px 10px; border-radius:999px; font-size:13px; font-weight:600; }
+  .Bullish { color:var(--bull); background:var(--bullbg); } .Bearish { color:var(--bear); background:var(--bearbg); } .Neutral, .Mixed { color:var(--neu); background:var(--neubg); }
+  .Mixed { color:#92400e; background:#fef3c7; }
+  .pos { color:var(--bull); } .neg { color:var(--bear); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { padding:6px 8px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
+  th:first-child, td:first-child { text-align:left; }
+  th { color:var(--muted); font-weight:600; }
+  .tag { font-size:11px; color:var(--muted); display:block; }
+  .hero { display:flex; flex-wrap:wrap; gap:16px; align-items:center; }
+  .section { margin:22px 0 10px; font-size:16px; font-weight:700; }
+  .tabs { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
+  .tabs button { background:var(--card); color:var(--text); border:1px solid var(--line); padding:6px 12px; font-weight:500; }
+  .tabs button.active { background:var(--text); color:#fff; }
+  .err { background:var(--bearbg); color:var(--bear); padding:12px; border-radius:8px; display:none; }
+  pre { white-space:pre-wrap; font-size:12px; background:#f3f4f6; padding:10px; border-radius:8px; }
+  .chartbox { position:relative; height:260px; }
+  /* Excel-style combined view (colors from your Dashboard sheet) */
+  .xl { font-family: Calibri, "Segoe UI", sans-serif; font-size:13px; }
+  .xl-wrap { display:grid; grid-template-columns: minmax(0,1fr) 340px; gap:14px; align-items:start; }
+  @media (max-width:1000px) { .xl-wrap { grid-template-columns:1fr; } }
+  .xl table { border-collapse:collapse; width:100%; margin-bottom:10px; }
+  .xl th, .xl td { border:1px solid #bfbfbf; padding:4px 7px; text-align:center; white-space:nowrap; }
+  .xl th { background:#a5a5a5; color:#000; font-weight:700; }
+  .xl td.pt { text-align:left; font-weight:700; background:#f2f2f2; }
+  .xl .banner { background:#ffffcc; font-weight:700; padding:6px 10px; border:1px solid #bfbfbf; margin-bottom:8px; display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+  .xl .g { background:#00b050; color:#000; font-weight:600; }
+  .xl .r { background:#ff0000; color:#fff; font-weight:600; }
+  .xl .n { background:#d9d9d9; color:#000; font-weight:600; }
+  .xl .num { text-align:right; }
+  .xl .verdict { font-size:15px; font-weight:700; padding:6px; }
+  @media (max-width:600px) { .g2 { grid-template-columns:1fr; } main { padding:12px; } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>NSE Participant-wise OI Dashboard</h1>
+    <div class="sub" id="status">Click “Fetch latest” to load the last trading days from NSE.</div>
+  </div>
+  <div style="display:flex;gap:8px;align-items:center">
+    <select id="ndays"><option value="3">3 days</option><option value="4" selected>4 days</option><option value="5">5 days</option><option value="7">7 days</option></select>
+    <button id="fetch">Fetch latest</button>
+  </div>
+</header>
+
+<main>
+  <div class="err" id="err"></div>
+
+  <div id="content" style="display:none">
+    <div class="section" style="margin-top:6px">Combined view (same layout and colors as your Excel Dashboard sheet)</div>
+    <div class="card xl" style="overflow-x:auto">
+      <div class="banner"><span id="xlDates"></span><span>Green = bullish for the market, Red = bearish, Grey = no change</span></div>
+      <div class="xl-wrap">
+        <div id="xlBlocks"></div>
+        <div id="xlSummary"></div>
+      </div>
+    </div>
+
+    <div class="card hero">
+      <div><h3>Final view (both methods combined)</h3><span class="big pill" id="final"></span></div>
+      <div class="sub" id="overallNote" style="line-height:2"></div>
+    </div>
+
+    <div class="section">Who did what on <span id="latestDate"></span></div>
+    <div class="grid g4" id="partCards"></div>
+
+    <div class="section">Day-by-day view</div>
+    <div class="card" style="overflow-x:auto"><table id="viewTable"></table>
+      <div class="sub" style="margin-top:8px"><b>Method 1, votes</b> (your sheet's method): each of the 6 categories gives +1 if the participant bought net, −1 if they sold net. Puts are inverted, so put buying counts as bearish. The range is −6 to +6.<br>
+      <b>Method 2, strength</b>: how much the bullish share of each position moved, in percentage points. Bullish share = long ÷ (long + short) for futures and calls, and short ÷ (long + short) for puts, because put writers are bullish. This fixes two weaknesses of votes: a 600-contract change no longer counts the same as a 180,000-contract change, and closing longs while closing even more shorts reads correctly as bullish. A move smaller than ±0.5 points counts as Neutral.<br>
+      <b>Final</b> = the view when both methods agree, “Mixed” when they disagree, and “(weak)” when one of them is Neutral.</div></div>
+
+    <div class="section">Method 2 heatmap: bullish share shift per category (latest day, percentage points)</div>
+    <div class="card" style="overflow-x:auto"><table id="heatTable"></table></div>
+
+    <div class="section">Trend by category</div>
+    <div class="tabs" id="segTabs"></div>
+    <div class="grid g2">
+      <div class="card"><h3 id="netTitle">Net position</h3><div class="chartbox"><canvas id="netChart"></canvas></div></div>
+      <div class="card"><h3 id="chgTitle">Daily change in net position</h3><div class="chartbox"><canvas id="chgChart"></canvas></div></div>
+      <div class="card"><h3 id="pctTitle">Bullish share %</h3><div class="chartbox"><canvas id="fiiPct"></canvas></div></div>
+      <div class="card"><h3>Detail table for selected category</h3><div style="overflow-x:auto"><table id="segTable"></table></div></div>
+    </div>
+
+    <div class="section">Text summary (this is what a Telegram/WhatsApp message would look like)</div>
+    <div class="card"><pre id="summary"></pre></div>
+  </div>
+</main>
+
+<script>
+const P = ["FII", "Pro", "Client", "DII"];
+const COLORS = { FII:"#2563eb", Pro:"#9333ea", Client:"#f59e0b", DII:"#0d9488" };
+let DATA = null, seg = "Index Future", charts = {};
+const fmt = n => n == null ? "–" : (n > 0 ? "+" : "") + n.toLocaleString("en-IN");
+const fmtAbs = n => n == null ? "–" : n.toLocaleString("en-IN");
+const cls = n => n > 0 ? "pos" : n < 0 ? "neg" : "";
+
+document.getElementById("fetch").onclick = load;
+// Static (published) copy: data is baked into the page, so show it straight away.
+if (window.STATIC_DATA) window.addEventListener("DOMContentLoaded", () => {
+  document.getElementById("fetch").style.display = "none";
+  document.getElementById("ndays").style.display = "none";
+  DATA = window.STATIC_DATA;
+  document.getElementById("status").textContent = `Data for ${DATA.dates.join(", ")} · updated ${DATA.generated || ""}`;
+  render();
+});
+
+async function load() {
+  const btn = document.getElementById("fetch"), st = document.getElementById("status"), err = document.getElementById("err");
+  btn.disabled = true; btn.textContent = "Fetching…"; err.style.display = "none";
+  st.textContent = "Downloading from NSE archives…";
+  try {
+    const r = await fetch("/api/data?days=" + document.getElementById("ndays").value);
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    DATA = j; render();
+    st.textContent = `Loaded ${j.dates.join(", ")} · fetched ${new Date().toLocaleTimeString()}`;
+  } catch (e) { err.textContent = e.message; err.style.display = "block"; st.textContent = "Fetch failed"; }
+  btn.disabled = false; btn.textContent = "Fetch latest";
+}
+
+const pill = (v, extra = "") => `<span class="pill ${v.split(" ")[0]}">${v}${extra}</span>`;
+const pts = n => n == null ? "–" : (n > 0 ? "+" : "") + n.toFixed(2);
+function heat(n) {
+  if (n == null) return "";
+  const a = Math.min(Math.abs(n) / 3, 1) * 0.55 + 0.08;
+  return `background:${n >= 0 ? `rgba(22,163,74,${a})` : `rgba(220,38,38,${a})`}`;
+}
+
+
+// ---------- Excel-style combined view ----------
+const XL_ORDER = ["Client", "DII", "FII", "Pro"];            // row order in your sheet
+const XL_SUM_ORDER = ["Client", "FII", "Pro", "DII"];        // summary panel order in your sheet
+const xc = good => good > 0 ? "g" : good < 0 ? "r" : "n";  // + = bullish meaning
+function renderExcel() {
+  const last = DATA.daily[DATA.daily.length - 1];
+  const nd = DATA.dates.length;
+  const netIdx = [nd - 1, nd - 2, nd - 3].filter(i => i >= 0);   // newest first, like I/J/K columns
+  document.getElementById("xlDates").textContent =
+    `Latest: ${last.date}  ·  compared with ${DATA.dates[nd - 2]}  ·  Net position columns: ${netIdx.map(i => DATA.dates[i]).join(" | ")}`;
+  const segs = DATA.daily[DATA.daily.length - 1].participants.FII.rows.map(r => r.segment);
+  let h = "";
+  segs.forEach((seg, si) => {
+    const sign = DATA.segment_sign[seg];
+    h += `<table><tr><th>Client Type</th><th>${seg}</th><th>Long</th><th>${seg}</th><th>Short</th>` +
+         netIdx.map(i => `<th>Net Position<br><span style="font-weight:400">${DATA.dates[i]}</span></th>`).join("") +
+         `<th>${seg}</th><th>Today's Change</th></tr>`;
+    XL_ORDER.forEach(p => {
+      const r = last.participants[p].rows[si];
+      const S = DATA.segments[seg][p];
+      const lc = r.chg_long, sc = r.chg_short, nc = r.chg_net;
+      const lAct = lc > 0 ? "Create Long" : lc < 0 ? "Closed Long" : "";
+      const sAct = sc > 0 ? "Create Short" : sc < 0 ? "Closed Short" : "";
+      const nAct = nc > 0 ? "Bought Net" : nc < 0 ? "Sold Net" : "";
+      h += `<tr><td class="pt">${p}</td>
+        <td class="${xc(Math.sign(lc) * sign)}">${lAct}</td><td class="num">${fmtAbs(lc)}</td>
+        <td class="${xc(-Math.sign(sc) * sign)}">${sAct}</td><td class="num">${fmtAbs(sc)}</td>
+        ${netIdx.map(i => `<td class="num">${fmtAbs(S.net[i])}</td>`).join("")}
+        <td class="${xc(Math.sign(nc) * sign)}">${nAct}</td><td class="num"><b>${fmtAbs(nc)}</b></td></tr>`;
+    });
+    h += "</table>";
+  });
+  document.getElementById("xlBlocks").innerHTML = h;
+
+  const vc = v => v === "Bullish" ? "g" : v === "Bearish" ? "r" : "n";
+  let s = "";
+  XL_SUM_ORDER.forEach(p => {
+    const pv = last.participants[p];
+    s += `<table><tr><th colspan="3">${p}</th></tr>` +
+      pv.rows.map(r => `<tr><td class="pt">${r.segment}</td>
+        <td class="${xc(r.vote)}">${r.net_action.replace("net", "Net") || "No change"}</td>
+        <td class="num">${fmtAbs(r.chg_net)}</td></tr>`).join("") +
+      `<tr><td class="pt">View (votes ${fmt(pv.score)}/6)</td><td colspan="2" class="${vc(pv.view)} verdict">${pv.view}</td></tr></table>`;
+  });
+  s += `<table><tr><th colspan="2">Summary</th></tr>` +
+    XL_SUM_ORDER.map(p => `<tr><td class="pt">${p}</td><td class="${vc(last.participants[p].view)}">${last.participants[p].view}</td></tr>`).join("") +
+    `<tr><td class="pt">Conclusion (all participants)</td><td class="${vc(last.conclusion)} verdict">${last.conclusion}</td></tr>` +
+    `<tr><td class="pt">FII + Pro (old sheet rule)</td><td class="${vc(last.conclusion_fii_pro)}">${last.conclusion_fii_pro}</td></tr>` +
+    `<tr><td class="pt">Strength method</td><td class="${vc(last.strength_conclusion)}">${last.strength_conclusion}</td></tr>` +
+    `<tr><td class="pt">FINAL</td><td class="${vc(last.final.split(" ")[0])} verdict">${last.final}</td></tr></table>`;
+  document.getElementById("xlSummary").innerHTML = s;
+}
+
+function render() {
+  renderExcel();
+  document.getElementById("content").style.display = "block";
+  const last = DATA.daily[DATA.daily.length - 1];
+  const f = document.getElementById("final");
+  f.textContent = last.final; f.className = "big pill " + last.final.split(" ")[0];
+  document.getElementById("overallNote").innerHTML =
+    `Method 1, votes (all participants): ${pill(last.conclusion, " " + fmt(last.overall_score))} &nbsp; ` +
+    `Method 2, strength: ${pill(last.strength_conclusion, " " + fmt(last.strength_score))} &nbsp; ` +
+    `Old sheet rule (FII + Pro): ${pill(last.conclusion_fii_pro)}<br>` +
+    P.map(p => `${p}: ${pill(last.participants[p].view, " " + fmt(last.participants[p].score))}`).join(" &nbsp; ");
+  document.getElementById("latestDate").textContent = last.date + " (vs previous trading day)";
+
+  document.getElementById("partCards").innerHTML = P.map(p => {
+    const v = last.participants[p];
+    return `<div class="card"><h3>${p} <span style="float:right">${pill(v.view, " " + fmt(v.score) + "/6")} ${pill(v.strength_view, " " + pts(v.strength))}</span></h3>
+      <table><tr><th>Category</th><th>Long chg</th><th>Short chg</th><th>Net</th><th>Bull share</th></tr>
+      ${v.rows.map(r => `<tr><td>${r.segment}</td>
+        <td class="${cls(r.chg_long)}">${fmt(r.chg_long)}<span class="tag">${r.long_action}</span></td>
+        <td class="${cls(-r.chg_short)}">${fmt(r.chg_short)}<span class="tag">${r.short_action}</span></td>
+        <td class="${cls(r.vote)}"><b>${fmt(r.chg_net)}</b><span class="tag">${r.net_action}</span></td>
+        <td style="${heat(r.bull_shift)}">${pts(r.bull_shift)}<span class="tag">${r.bull_pct == null ? "" : r.bull_pct.toFixed(1) + "%"}</span></td></tr>`).join("")}
+      </table></div>`;
+  }).join("");
+
+  const row = (label, fn) => `<tr><td>${label}</td>${DATA.daily.map(d => `<td>${fn(d)}</td>`).join("")}</tr>`;
+  document.getElementById("viewTable").innerHTML =
+    `<tr><th></th>${DATA.daily.map(d => `<th>${d.date}</th>`).join("")}</tr>` +
+    P.map(p => row(`<b>${p}</b> votes`, d => pill(d.participants[p].view, " " + fmt(d.participants[p].score)))).join("") +
+    P.map(p => row(`<b>${p}</b> strength`, d => pill(d.participants[p].strength_view, " " + pts(d.participants[p].strength)))).join("") +
+    row("<b>Method 1, all participants</b>", d => pill(d.conclusion, " " + fmt(d.overall_score))) +
+    row("<b>Method 2, all participants</b>", d => pill(d.strength_conclusion, " " + fmt(d.strength_score))) +
+    row("Old sheet rule (FII + Pro)", d => pill(d.conclusion_fii_pro)) +
+    row("<b>FINAL</b>", d => pill(d.final));
+
+  const segs = DATA.daily[DATA.daily.length - 1].participants.FII.rows.map(r => r.segment);
+  document.getElementById("heatTable").innerHTML =
+    `<tr><th>Participant</th>${segs.map(s => `<th>${s}</th>`).join("")}<th>Average</th></tr>` +
+    P.map(p => { const v = last.participants[p];
+      return `<tr><td><b>${p}</b></td>${v.rows.map(r => `<td style="${heat(r.bull_shift)}">${pts(r.bull_shift)}</td>`).join("")}<td style="${heat(v.strength)}"><b>${pts(v.strength)}</b></td></tr>`; }).join("");
+
+  document.getElementById("segTabs").innerHTML = segs.map(s => `<button class="${s === seg ? 'active' : ''}" data-s="${s}">${s}</button>`).join("");
+  document.querySelectorAll("#segTabs button").forEach(b => b.onclick = () => { seg = b.dataset.s; render(); });
+  drawSeg();
+  drawFii();
+  document.getElementById("summary").textContent = DATA.summary;
+}
+
+function mk(id, cfg) { if (charts[id]) charts[id].destroy(); charts[id] = new Chart(document.getElementById(id), cfg); }
+const opts = { responsive:true, maintainAspectRatio:false, interaction:{mode:"index", intersect:false},
+  plugins:{ tooltip:{ callbacks:{ label: c => `${c.dataset.label}: ${fmt(c.parsed.y)}` } } },
+  scales:{ y:{ ticks:{ callback: v => (v/1000).toLocaleString("en-IN") + "k" } } } };
+
+function drawSeg() {
+  const S = DATA.segments[seg];
+  document.getElementById("netTitle").textContent = `${seg}: net position`;
+  document.getElementById("chgTitle").textContent = `${seg}: daily change in net position` + (DATA.segment_sign[seg] < 0 ? " (put buying = bearish)" : "");
+  mk("netChart", { type:"line", data:{ labels:DATA.dates, datasets:P.map(p => ({ label:p, data:S[p].net, borderColor:COLORS[p], backgroundColor:COLORS[p], tension:.25 })) }, options:opts });
+  mk("chgChart", { type:"bar", data:{ labels:DATA.dates.slice(1), datasets:P.map(p => ({ label:p, data:S[p].chg_net.slice(1), backgroundColor:COLORS[p] })) }, options:opts });
+  document.getElementById("segTable").innerHTML =
+    `<tr><th>${seg}</th>${DATA.dates.map(d => `<th>${d}</th>`).join("")}</tr>` +
+    P.map(p => `<tr><td><b>${p}</b> long</td>${S[p].long.map(fmtAbs).map(v => `<td>${v}</td>`).join("")}</tr>
+                <tr><td>${p} short</td>${S[p].short.map(fmtAbs).map(v => `<td>${v}</td>`).join("")}</tr>
+                <tr><td>${p} net</td>${S[p].net.map(v => `<td class="${cls(v)}"><b>${fmt(v)}</b></td>`).join("")}</tr>`).join("");
+}
+
+function drawFii() {
+  const S = DATA.segments[seg];
+  document.getElementById("pctTitle").textContent = `${seg}: bullish share % (` + (DATA.segment_sign[seg] < 0 ? "short ÷ (long+short)" : "long ÷ (long+short)") + ")";
+  mk("fiiPct", { type:"line", data:{ labels:DATA.dates, datasets:P.map(p => ({ label:p, data:S[p].bull_pct, borderColor:COLORS[p], backgroundColor:COLORS[p], tension:.25 })) },
+    options:{ ...opts, plugins:{ tooltip:{ callbacks:{ label: c => `${c.dataset.label}: ${c.parsed.y}%` } } }, scales:{ y:{ min:0, max:100, ticks:{ callback: v => v + "%" } } } } });
+}
+</script>
+</body>
+</html>
