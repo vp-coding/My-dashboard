@@ -44,7 +44,8 @@
   /* Excel-style combined view (colors from your Dashboard sheet) */
   .xl { font-family: Calibri, "Segoe UI", sans-serif; font-size:13px; }
   .xl-wrap { display:grid; grid-template-columns: minmax(0,1fr) 340px; gap:14px; align-items:start; }
-  @media (max-width:1000px) { .xl-wrap { grid-template-columns:1fr; } }
+  #xlBlocks { overflow-x:auto; min-width:0; }
+  @media (max-width:1350px) { .xl-wrap { grid-template-columns:1fr; } }
   .xl table { border-collapse:collapse; width:100%; margin-bottom:10px; }
   .xl th, .xl td { border:1px solid #bfbfbf; padding:4px 7px; text-align:center; white-space:nowrap; }
   .xl th { background:#a5a5a5; color:#000; font-weight:700; }

@@ -34,17 +34,19 @@ jobs:
         run: python daily_job.py --check
 
       - name: Build dashboard and send Telegram
+        id: job
         if: ${{ github.event_name == 'schedule' || inputs.check_only == false }}
         env:
+          SCHEDULED: ${{ github.event_name == 'schedule' }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           PAGE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
         run: python daily_job.py
 
       - uses: actions/upload-pages-artifact@v3
-        if: ${{ github.event_name == 'schedule' || inputs.check_only == false }}
+        if: ${{ steps.job.outputs.publish == 'true' }}
         with:
           path: site
       - id: deploy
-        if: ${{ github.event_name == 'schedule' || inputs.check_only == false }}
+        if: ${{ steps.job.outputs.publish == 'true' }}
         uses: actions/deploy-pages@v4
