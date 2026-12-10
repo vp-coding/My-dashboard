@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
+from insights import enrich
 from nse_data import compute, fetch_day, last_trading_days, text_summary
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -64,34 +65,31 @@ def short_num(n: int) -> str:
 def telegram_message(res, page_url=None) -> str:
     """Short, colour-coded summary (Telegram HTML)."""
     d = res["daily"][-1]
-    prev = res["dates"][-2]
-    final = d["final"]
-    head = final.split(" ")[0]
-    lines = [
-        f"\U0001F4CA <b>NSE F&amp;O Participant View \u00B7 {d['date']}</b>",
-        "",
-        f"{EMO.get(head, EMO['Mixed'])} <b>Market view: {final.upper()}</b>",
-        f"<i>Votes {d['overall_score']:+d} \u00B7 Strength {d['strength_score']:+d} \u00B7 FII+Pro {d['conclusion_fii_pro']}</i>",
-        "",
-        f"<b>Who did what</b> (vs {prev})",
-    ]
+    lines = [f"\U0001F4CA <b>NSE F&amp;O View \u00B7 {d['date']}</b>"]
+    n = d.get("nifty")
+    if n:
+        bu = d.get("buildup", "")
+        lines.append(f"Nifty {n['close']:,.0f} ({n['pct']:+.2f}%) \u00B7 <b>{bu}</b> {EMO.get(d.get('buildup_view'), '')}")
+    hr = res.get("hit_rate") or {}
+    bias = d["strength_conclusion"]
+    rel = f" \u2014 right {hr['pct']}% of days since {hr['since'][:6]}" if hr.get("pct") is not None else ""
+    lines += ["", f"{EMO[bias]} <b>Bias: {bias.upper()}</b> <i>(strength method{rel})</i>"]
+    lines.append(" \u00B7 ".join(f"{p} {EMO[d['participants'][p]['strength_view']]}" for p in ("FII", "Pro", "Client", "DII")))
+
+    ctx = res.get("context") or []
+    if ctx:
+        lines.append("")
+        lines += [f"\U0001F4CC {c['text']}" for c in ctx[:3]]
+
+    lines += ["", "<b>Today by category</b> <i>(Idx Fut \u00B7 Idx Call \u00B7 Idx Put \u00B7 Stk Fut \u00B7 Stk Call \u00B7 Stk Put)</i>"]
     for p in ("FII", "Pro", "Client", "DII"):
         pv = d["participants"][p]
-        dots = "".join(DOT[r["vote"]] for r in pv["rows"])
-        lines.append(f"{EMO[pv['view']]} <b>{p}</b> {pv['view']} ({pv['score']:+d}/6)  {dots}")
-    lines.append("<i>Dots: Idx Fut \u00B7 Idx Call \u00B7 Idx Put \u00B7 Stk Fut \u00B7 Stk Call \u00B7 Stk Put</i>")
-
-    fii = {r["segment"]: r for r in d["participants"]["FII"]["rows"]}
+        lines.append(f"{''.join(DOT[r['vote']] for r in pv['rows'])} {p}")
     fut = res["segments"]["Index Future"]["FII"]
-    lines += [
-        "",
-        "\U0001F511 <b>FII key numbers</b>",
-        f"\u2022 Index futures: {fut['long_pct'][-1]:.0f}% long, net {short_num(fut['net'][-1])} ({short_num(fii['Index Future']['chg_net'])} today)",
-        f"\u2022 Index calls {short_num(fii['Index Call']['chg_net'])}, index puts {short_num(fii['Index Put']['chg_net'])}",
-        f"\u2022 Stock futures {short_num(fii['Stock Future']['chg_net'])}",
-    ]
+    lines += ["", f"FII index futures: {fut['long_pct'][-1]:.0f}% long, net {short_num(fut['net'][-1])}",
+              f"<i>Votes {d['overall_score']:+d} \u00B7 Final {d['final']} \u00B7 Not investment advice</i>"]
     if page_url:
-        lines += ["", f'\U0001F517 <a href="{page_url}">Open full dashboard</a>']
+        lines += [f'\U0001F517 <a href="{page_url}">Open full dashboard</a>']
     return "\n".join(lines)
 
 
@@ -150,7 +148,7 @@ def main():
             print("Today's data was already sent by the earlier run; nothing sent.")
             set_output(False)
             return
-    res = compute(days)
+    res = enrich(compute(days), end=today)
     res["summary"] = text_summary(res)
     res["generated"] = datetime.now(IST).strftime("%d %b %Y %I:%M %p IST")
     build_site(res)

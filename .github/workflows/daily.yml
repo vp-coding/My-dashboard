@@ -29,6 +29,12 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install requests
+      - name: Reuse downloaded NSE files from earlier runs
+        uses: actions/cache@v4
+        with:
+          path: cache
+          key: nse-${{ github.run_id }}
+          restore-keys: nse-
 
       - name: Test NSE download
         run: python daily_job.py --check

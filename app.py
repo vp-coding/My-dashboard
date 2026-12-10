@@ -1,6 +1,7 @@
 """Local web dashboard. Run:  python app.py   then open http://localhost:5000"""
 from flask import Flask, jsonify, render_template, request
 
+from insights import enrich
 from nse_data import compute, last_trading_days, text_summary
 
 app = Flask(__name__)
@@ -21,7 +22,7 @@ def data():
         return jsonify({"error": f"Could not fetch from NSE: {e}"}), 502
     if len(days) < 2:
         return jsonify({"error": "Not enough trading days found"}), 404
-    res = compute(days)
+    res = enrich(compute(days))
     res["summary"] = text_summary(res)
     return jsonify(res)
 

@@ -84,7 +84,10 @@
       </div>
     </div>
 
-    <div class="card hero">
+    <div class="section">Today at a glance</div>
+    <div class="grid g4" id="glance"></div>
+
+    <div class="card hero" style="margin-top:14px">
       <div><h3>Final view (both methods combined)</h3><span class="big pill" id="final"></span></div>
       <div class="sub" id="overallNote" style="line-height:2"></div>
     </div>
@@ -165,7 +168,7 @@ function renderExcel() {
   const nd = DATA.dates.length;
   const netIdx = [nd - 1, nd - 2, nd - 3].filter(i => i >= 0);   // newest first, like I/J/K columns
   document.getElementById("xlDates").textContent =
-    `Latest: ${last.date}  ·  compared with ${DATA.dates[nd - 2]}  ·  Net position columns: ${netIdx.map(i => DATA.dates[i]).join(" | ")}`;
+    `Latest: ${last.date}  ·  compared with ${DATA.dates[nd - 2]}` + (last.nifty ? `  ·  Nifty ${last.nifty.close.toLocaleString("en-IN", {maximumFractionDigits: 0})} (${last.nifty.pct > 0 ? "+" : ""}${last.nifty.pct.toFixed(2)}%) ${last.buildup || ""}` : "") + `  ·  Net position columns: ${netIdx.map(i => DATA.dates[i]).join(" | ")}`;
   const segs = DATA.daily[DATA.daily.length - 1].participants.FII.rows.map(r => r.segment);
   let h = "";
   segs.forEach((seg, si) => {
@@ -209,8 +212,25 @@ function renderExcel() {
   document.getElementById("xlSummary").innerHTML = s;
 }
 
+function renderGlance() {
+  const last = DATA.daily[DATA.daily.length - 1];
+  const n = last.nifty, hr = DATA.hit_rate || {}, ctx = DATA.context || [];
+  const cards = [];
+  if (n) cards.push(`<div class="card"><h3>Nifty 50 · ${last.date}</h3>
+      <div class="big">${n.close.toLocaleString("en-IN", {maximumFractionDigits: 0})} <span class="${cls(n.chg)}" style="font-size:18px">${n.pct > 0 ? "+" : ""}${n.pct.toFixed(2)}%</span></div>
+      <div style="margin-top:6px">${pill(last.buildup_view || "Neutral", "")} <b>${last.buildup || ""}</b></div>
+      <div class="sub" style="margin-top:6px">Price ${n.chg > 0 ? "up" : "down"}, index futures open interest ${n.oi_chg > 0 ? "up" : "down"} ${fmt(n.oi_chg)} contracts.</div></div>`);
+  cards.push(`<div class="card"><h3>Bias (strength method)</h3>
+      <span class="big pill ${last.strength_conclusion}">${last.strength_conclusion}</span>
+      <div class="sub" style="margin-top:8px">${hr.pct != null ? `Right about the next day <b>${hr.pct}%</b> of the time (${hr.right}/${hr.total} days since ${hr.since}). Coin flip = ~50%.` : ""}</div>
+      <div style="margin-top:6px">${P.map(p => `${p} ${pill(last.participants[p].strength_view)}`).join(" ")}</div></div>`);
+  cards.push(`<div class="card"><h3>20-day context</h3>${ctx.length ? ctx.map(c => `<div style="margin:5px 0">${pill(c.tone, "")} ${c.text}</div>`).join("") : '<div class="sub">No extremes or streaks today.</div>'}</div>`);
+  document.getElementById("glance").innerHTML = cards.join("");
+}
+
 function render() {
   renderExcel();
+  renderGlance();
   document.getElementById("content").style.display = "block";
   const last = DATA.daily[DATA.daily.length - 1];
   const f = document.getElementById("final");
