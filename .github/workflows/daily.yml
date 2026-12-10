@@ -1,0 +1,50 @@
+name: Daily NSE participant OI
+
+on:
+  schedule:
+    # GitHub uses UTC. 14:45 UTC = 8:15 PM IST, 16:00 UTC = 9:30 PM IST (retry), Mon-Fri.
+    - cron: "45 14 * * 1-5"
+    - cron: "0 16 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      check_only:
+        description: "Only test that NSE can be downloaded"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+
+      - name: Test NSE download
+        run: python daily_job.py --check
+
+      - name: Build dashboard and send Telegram
+        if: ${{ github.event_name == 'schedule' || inputs.check_only == false }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          PAGE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+        run: python daily_job.py
+
+      - uses: actions/upload-pages-artifact@v3
+        if: ${{ github.event_name == 'schedule' || inputs.check_only == false }}
+        with:
+          path: site
+      - id: deploy
+        if: ${{ github.event_name == 'schedule' || inputs.check_only == false }}
+        uses: actions/deploy-pages@v4
