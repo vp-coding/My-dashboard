@@ -2,9 +2,13 @@ name: Daily NSE participant OI
 
 on:
   schedule:
-    # GitHub uses UTC. 14:45 UTC = 8:15 PM IST, 16:00 UTC = 9:30 PM IST (retry), Mon-Fri.
-    - cron: "45 14 * * 1-5"
-    - cron: "0 16 * * 1-5"
+    # GitHub uses UTC (IST = UTC + 5:30). GitHub can delay or even skip a scheduled
+    # run when it is busy, so the job tries every 15 minutes from 8:17 PM to 10:17 PM IST,
+    # Mon-Fri. Only the first run that finds today's NSE file sends a message; the
+    # rest see it was already sent and stay quiet. Odd minutes avoid GitHub's busiest times.
+    - cron: "47 14 * * 1-5"
+    - cron: "2,17,32,47 15 * * 1-5"
+    - cron: "2,17,32,47 16 * * 1-5"
   workflow_dispatch:
     inputs:
       check_only:
