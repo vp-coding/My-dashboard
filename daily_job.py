@@ -10,6 +10,7 @@ Telegram settings come from environment variables (GitHub secrets):
 import json
 import os
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 
 import requests
@@ -48,8 +49,16 @@ def build_site(res):
     print("Built", os.path.join(out, "index.html"))
 
 
-EMO = {"Bullish": "\U0001F7E2", "Bearish": "\U0001F534", "Neutral": "\u26AA", "Mixed": "\U0001F7E1"}
-DOT = {1: "\U0001F7E2", -1: "\U0001F534", 0: "\u26AA"}
+# Coloured circle plus arrow: up = bullish, down = bearish, flat = neutral or mixed
+EMO = {"Bullish": "\U0001F7E2\u25B2", "Bearish": "\U0001F534\u25BC",
+       "Neutral": "\u26AA\u25AC", "Mixed": "\U0001F7E1\u25AC"}
+DOT = {1: EMO["Bullish"], -1: EMO["Bearish"], 0: EMO["Neutral"]}
+SHORT = {"Index Future": "Idx Fut", "Index Call": "Idx Call", "Index Put": "Idx Put",
+         "Stock Future": "Stk Fut", "Stock Call": "Stk Call", "Stock Put": "Stk Put"}
+
+# Morning reminder: runs that start early wait until 8:30 AM IST; after 11 AM it is too late to be useful.
+MORNING_AT = (8, 30)
+MORNING_UNTIL_HOUR = 11
 
 
 def short_num(n: int) -> str:
@@ -62,10 +71,14 @@ def short_num(n: int) -> str:
     return f"{sign}{a}"
 
 
-def telegram_message(res, page_url=None) -> str:
+def telegram_message(res, page_url=None, morning=False) -> str:
     """Short, colour-coded summary (Telegram HTML)."""
     d = res["daily"][-1]
-    lines = [f"\U0001F4CA <b>NSE F&amp;O View \u00B7 {d['date']}</b>"]
+    if morning:
+        lines = ["\U0001F305 <b>Morning reminder \u00B7 NSE F&amp;O bias</b>",
+                 f"<i>Data from the last trading day, {d['date']}</i>"]
+    else:
+        lines = [f"\U0001F4CA <b>NSE F&amp;O View \u00B7 {d['date']}</b>"]
     n = d.get("nifty")
     if n:
         bu = d.get("buildup", "")
@@ -81,10 +94,14 @@ def telegram_message(res, page_url=None) -> str:
         lines.append("")
         lines += [f"\U0001F4CC {c['text']}" for c in ctx[:3]]
 
-    lines += ["", "<b>Today by category</b> <i>(Idx Fut \u00B7 Idx Call \u00B7 Idx Put \u00B7 Stk Fut \u00B7 Stk Call \u00B7 Stk Put)</i>"]
-    for p in ("FII", "Pro", "Client", "DII"):
-        pv = d["participants"][p]
-        lines.append(f"{''.join(DOT[r['vote']] for r in pv['rows'])} {p}")
+    who = ("FII", "Pro", "DII", "Client")
+    table = [" " * 9 + "  ".join(f"{p:<3}" for p in who)]
+    for i, row in enumerate(d["participants"]["FII"]["rows"]):
+        cells = "  ".join(DOT[d["participants"][p]["rows"][i]["vote"]] for p in who)
+        table.append(f"{SHORT[row['segment']]:<9}{cells}")
+    lines += ["", f"<b>{'By category' if morning else 'Today by category'}</b>",
+              "<pre>" + "\n".join(table) + "</pre>",
+              "<i>\u25B2 bullish \u00B7 \u25BC bearish \u00B7 \u25AC no change. Put buying counts as bearish.</i>"]
     fut = res["segments"]["Index Future"]["FII"]
     lines += ["", f"FII index futures: {fut['long_pct'][-1]:.0f}% long, net {short_num(fut['net'][-1])}",
               f"<i>Votes {d['overall_score']:+d} \u00B7 Final {d['final']} \u00B7 Not investment advice</i>"]
@@ -93,13 +110,13 @@ def telegram_message(res, page_url=None) -> str:
     return "\n".join(lines)
 
 
-def send_telegram(res, page_url=None):
+def send_telegram(res, page_url=None, morning=False):
     token, chats = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID", "")
     chat_ids = [c.strip() for c in chats.replace(";", ",").split(",") if c.strip()]
     if not token or not chat_ids:
         print("Telegram not configured; skipping message")
         return
-    text = telegram_message(res, page_url)
+    text = telegram_message(res, page_url, morning)
     failed = 0
     for chat in chat_ids:  # several people or a channel: comma-separated in the secret
         r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
@@ -120,39 +137,60 @@ def set_output(publish: bool):
             f.write(f"publish={'true' if publish else 'false'}\n")
 
 
-def already_published(label: str) -> bool:
-    """True if the live page already shows this date (so the retry run stays quiet)."""
+def page_has(marker: str) -> bool:
+    """True if the live page contains this text (how a later run knows a message was already sent)."""
     url = os.environ.get("PAGE_URL")
     if not url:
         return False
     try:
-        return f'"latest": "{label}"' in requests.get(url, timeout=20).text
+        return marker in requests.get(url, params={"t": int(time.time())}, timeout=20).text
     except requests.RequestException:
         return False
+
+
+def is_morning_run() -> bool:
+    """The workflow passes the cron line that fired; hours 2 and 3 UTC are the morning slots."""
+    parts = os.environ.get("CRON", "").split()
+    return len(parts) == 5 and parts[1] in ("2", "3")
+
+
+def skip(reason: str):
+    print(reason + "; nothing sent.")
+    set_output(False)
 
 
 def main():
     if "--check" in sys.argv:
         sys.exit(check())
-    today = datetime.now(IST).date()
+    now = datetime.now(IST)
+    today = now.date()
+    scheduled = os.environ.get("SCHEDULED") == "true"
+    morning = scheduled and is_morning_run()
+    if morning:
+        if now.hour >= MORNING_UNTIL_HOUR:
+            return skip("Too late for the morning reminder")
+        if page_has(f'"morning_sent": "{today}"'):
+            return skip("This morning's reminder was already sent")
+        wait = (now.replace(hour=MORNING_AT[0], minute=MORNING_AT[1], second=0, microsecond=0) - now).total_seconds()
+        if wait > 0:
+            print(f"Waiting {wait / 60:.0f} min until 8:30 AM IST", flush=True)
+            time.sleep(wait)
     days = last_trading_days(4, end=today)
     if len(days) < 2:
         sys.exit("Not enough trading days found")
-    # Scheduled runs: send only when today's file is out, and only once per day.
-    if os.environ.get("SCHEDULED") == "true":
+    # Evening runs: send only when today's file is out, and only once per day.
+    if scheduled and not morning:
         if days[-1][0] != today:
-            print(f"Today's NSE file is not out yet (latest {days[-1][0]}); nothing sent.")
-            set_output(False)
-            return
-        if already_published(today.strftime("%d %b")):
-            print("Today's data was already sent by the earlier run; nothing sent.")
-            set_output(False)
-            return
+            return skip(f"Today's NSE file is not out yet (latest {days[-1][0]})")
+        if page_has(f'"latest": "{today.strftime("%d %b")}"'):
+            return skip("Today's data was already sent by an earlier run")
     res = enrich(compute(days), end=today)
     res["summary"] = text_summary(res)
     res["generated"] = datetime.now(IST).strftime("%d %b %Y %I:%M %p IST")
+    if morning:
+        res["morning_sent"] = str(today)
     build_site(res)
-    send_telegram(res, os.environ.get("PAGE_URL"))
+    send_telegram(res, os.environ.get("PAGE_URL"), morning)
     set_output(True)
 
 

@@ -9,12 +9,21 @@ on:
     - cron: "47 14 * * 1-5"
     - cron: "2,17,32,47 15 * * 1-5"
     - cron: "2,17,32,47 16 * * 1-5"
+    # Morning reminder, 8:30 AM IST. Tries start at 7:32 AM IST because GitHub often runs
+    # late; an early run waits until 8:30, and only one of them sends.
+    - cron: "2,17,32,47 2 * * 1-5"
+    - cron: "2,17,32 3 * * 1-5"
   workflow_dispatch:
     inputs:
       check_only:
         description: "Only test that NSE can be downloaded"
         type: boolean
         default: true
+
+# One run at a time, so two late runs can't both send.
+concurrency:
+  group: daily-nse
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -48,6 +57,7 @@ jobs:
         if: ${{ github.event_name == 'schedule' || inputs.check_only == false }}
         env:
           SCHEDULED: ${{ github.event_name == 'schedule' }}
+          CRON: ${{ github.event.schedule }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           PAGE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
