@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import io
 import os
+import time
 from datetime import date, datetime, timedelta
 
 import requests
@@ -55,6 +56,22 @@ def _parse(text: str) -> dict:
     return out
 
 
+def _get(s: requests.Session, url: str, tries: int = 3) -> requests.Response:
+    """GET with a few retries: NSE's archive server sometimes drops a connection or
+    answers 5xx for a moment, which used to crash the whole run."""
+    for attempt in range(1, tries + 1):
+        try:
+            r = s.get(url, headers=HEADERS, timeout=20)
+            if r.status_code < 500:
+                return r
+            err = requests.HTTPError(f"NSE answered {r.status_code}", response=r)
+        except requests.RequestException as e:
+            err = e
+        if attempt < tries:
+            time.sleep(5 * attempt)
+    raise err
+
+
 def fetch_day(d: date, session: requests.Session | None = None) -> dict | None:
     """Return parsed data for a date, or None if NSE has no file (holiday / not yet published)."""
     os.makedirs(CACHE, exist_ok=True)
@@ -64,7 +81,7 @@ def fetch_day(d: date, session: requests.Session | None = None) -> dict | None:
         with open(path, encoding="utf-8") as f:
             return _parse(f.read())
     s = session or requests.Session()
-    r = s.get(URL.format(d=key), headers=HEADERS, timeout=20)
+    r = _get(s, URL.format(d=key))
     if r.status_code == 404 or "Client" not in r.text:
         return None
     r.raise_for_status()

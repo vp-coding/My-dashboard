@@ -3,6 +3,10 @@
 Used by the GitHub Actions workflow, and can also run on your PC:
     python daily_job.py            -> builds site/index.html, sends Telegram if configured
     python daily_job.py --check    -> only tests that NSE can be downloaded from here
+    python daily_job.py --send     -> sends the message saved by an earlier run with DEFER_SEND=true
+
+In the GitHub workflow the message is saved first (DEFER_SEND=true) and sent only after
+the page has deployed, so a failed deploy can't lead to the same message twice.
 
 Telegram settings come from environment variables (GitHub secrets):
     TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
@@ -19,6 +23,7 @@ from insights import enrich
 from nse_data import compute, fetch_day, last_trading_days, text_summary
 
 BASE = os.path.dirname(os.path.abspath(__file__))
+OUTBOX = os.path.join(BASE, "outbox.json")
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
@@ -110,13 +115,13 @@ def telegram_message(res, page_url=None, morning=False) -> str:
     return "\n".join(lines)
 
 
-def send_telegram(res, page_url=None, morning=False):
+def send_telegram(res, page_url=None, morning=False, text=None):
     token, chats = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID", "")
     chat_ids = [c.strip() for c in chats.replace(";", ",").split(",") if c.strip()]
     if not token or not chat_ids:
         print("Telegram not configured; skipping message")
         return
-    text = telegram_message(res, page_url, morning)
+    text = text or telegram_message(res, page_url, morning)
     failed = 0
     for chat in chat_ids:  # several people or a channel: comma-separated in the secret
         r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
@@ -159,9 +164,17 @@ def skip(reason: str):
     set_output(False)
 
 
+def send_saved():
+    """Send the message that the build step saved (runs after the page has deployed)."""
+    with open(OUTBOX, encoding="utf-8") as f:
+        send_telegram(None, text=json.load(f)["text"])
+
+
 def main():
     if "--check" in sys.argv:
         sys.exit(check())
+    if "--send" in sys.argv:
+        return send_saved()
     now = datetime.now(IST)
     today = now.date()
     scheduled = os.environ.get("SCHEDULED") == "true"
@@ -175,7 +188,14 @@ def main():
         if wait > 0:
             print(f"Waiting {wait / 60:.0f} min until 8:30 AM IST", flush=True)
             time.sleep(wait)
-    days = last_trading_days(4, end=today)
+    try:
+        days = last_trading_days(4, end=today)
+    except requests.RequestException as e:
+        if scheduled:
+            # NSE didn't answer even after retries; the next scheduled run tries again.
+            print(f"::warning::NSE could not be reached ({type(e).__name__}); the next run will try again")
+            return skip("NSE could not be reached")
+        raise
     if len(days) < 2:
         sys.exit("Not enough trading days found")
     # Evening runs: send only when today's file is out, and only once per day.
@@ -190,7 +210,12 @@ def main():
     if morning:
         res["morning_sent"] = str(today)
     build_site(res)
-    send_telegram(res, os.environ.get("PAGE_URL"), morning)
+    if os.environ.get("DEFER_SEND") == "true":
+        with open(OUTBOX, "w", encoding="utf-8") as f:
+            json.dump({"text": telegram_message(res, os.environ.get("PAGE_URL"), morning)}, f)
+        print("Message saved; it is sent after the page deploys")
+    else:
+        send_telegram(res, os.environ.get("PAGE_URL"), morning)
     set_output(True)
 
 

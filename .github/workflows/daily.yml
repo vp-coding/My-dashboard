@@ -52,14 +52,13 @@ jobs:
       - name: Test NSE download
         run: python daily_job.py --check
 
-      - name: Build dashboard and send Telegram
+      - name: Build dashboard
         id: job
         if: ${{ github.event_name == 'schedule' || inputs.check_only == false }}
         env:
           SCHEDULED: ${{ github.event_name == 'schedule' }}
+          DEFER_SEND: "true"
           CRON: ${{ github.event.schedule }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           PAGE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
         run: python daily_job.py
 
@@ -67,6 +66,25 @@ jobs:
         if: ${{ steps.job.outputs.publish == 'true' }}
         with:
           path: site
+      # GitHub sometimes can't find the just-uploaded page right away
+      # ("No artifacts named github-pages were found"), so wait and try once more.
+      - id: deploy_first
+        if: ${{ steps.job.outputs.publish == 'true' }}
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - if: ${{ steps.deploy_first.outcome == 'failure' }}
+        run: sleep 30
+      - id: deploy_retry
+        if: ${{ steps.deploy_first.outcome == 'failure' }}
+        uses: actions/deploy-pages@v4
       - id: deploy
         if: ${{ steps.job.outputs.publish == 'true' }}
-        uses: actions/deploy-pages@v4
+        run: echo "page_url=${{ steps.deploy_first.outputs.page_url || steps.deploy_retry.outputs.page_url }}" >> "$GITHUB_OUTPUT"
+
+      # Sent only once the page is live, so the next run sees it was sent and stays quiet.
+      - name: Send Telegram
+        if: ${{ steps.job.outputs.publish == 'true' }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python daily_job.py --send
