@@ -99,6 +99,17 @@ def telegram_message(res, page_url=None, morning=False) -> str:
         lines.append("")
         lines += [f"\U0001F4CC {c['text']}" for c in ctx[:3]]
 
+    pos = res.get("positional")
+    if pos:
+        mark = {**EMO, "Caution": "\U0001F7E0\u26A0"}.get(pos["reading"], "")
+        st = pos.get("study") or {}
+        rec_txt = (f" Trend view, not a forecast: over 3 years it matched Nifty's next {st['horizon_days']} days"
+                   f" only {st['pct']}% of the time." if st else "")
+        lines += ["", f"\U0001F9ED <b>Positional \u00B7 FII stock futures</b>",
+                  f"{mark} <b>{pos['reading']}</b> \u00B7 {pos['long_pct']}% long "
+                  f"({pos['trend_pts']:+.1f} pt in {pos['trend_days']} days)",
+                  f"<i>{pos['reason']}.{rec_txt}</i>"]
+
     who = ("FII", "Pro", "DII", "Client")
     table = [" " * 9 + "  ".join(f"{p:<3}" for p in who)]
     for i, row in enumerate(d["participants"]["FII"]["rows"]):

@@ -3,6 +3,7 @@
 - Nifty 50 close, % change and the price + open-interest "buildup" label
 - Running hit rate of the strength method (how often it called the next day right)
 - 20-day context: FII index futures long% extremes and buying/selling streaks
+- Positional view: the multi-day trend of FII stock futures positions
 
 Everything comes from NSE's public archive files and is cached in ./cache.
 """
@@ -133,6 +134,89 @@ def extremes(hist_res):
     return notes
 
 
+POS_TREND_DAYS = 10    # trading days for the positional trend
+POS_RECENT_DAYS = 3    # most recent days, to spot a stall or a turn
+POS_TREND_PT = 1.3     # long% move (points) that counts as a trend: about the top/bottom 10% of 10-day moves
+POS_TURN_PT = 0.5      # recent move against the trend that counts as a possible turn
+POS_RANGE_DAYS = 60
+POS_HORIZON = 10       # days ahead for the track record
+# Result of the 3-year study (Dec 2023 to Dec 2026, see positional_study.py): Bullish/Bearish
+# readings matched Nifty's direction 10 days later 133 times out of 254, i.e. no reliable edge.
+POS_STUDY = {"right": 133, "total": 254, "pct": 52, "horizon_days": 10, "period": "Dec 2023 to Dec 2026"}
+EXPIRY_DROP = 0.95     # market-wide stock futures OI falling over 5% in a day = expiry/rollover
+
+
+def _pos_series(hist):
+    """FII stock futures long%, with day-to-day moves zeroed on expiry/rollover days."""
+    rows = [(d, x["FII"]["fut_stk_long"], x["FII"]["fut_stk_short"], x["TOTAL"]["fut_stk_long"])
+            for d, x, _ in hist if "FII" in x and "TOTAL" in x]
+    pct = [100 * l / (l + s) for _, l, s, _ in rows]
+    move, lmove, smove, expiry = [0.0], [0.0], [0.0], [False]
+    for i in range(1, len(rows)):
+        exp = rows[i][3] < rows[i - 1][3] * EXPIRY_DROP
+        expiry.append(exp)
+        move.append(0.0 if exp else pct[i] - pct[i - 1])
+        lmove.append(0.0 if exp else 100 * (rows[i][1] / rows[i - 1][1] - 1))
+        smove.append(0.0 if exp else 100 * (rows[i][2] / rows[i - 1][2] - 1))
+    return rows, pct, move, lmove, smove, expiry
+
+
+def _pos_reading(move, i):
+    trend = sum(move[i - POS_TREND_DAYS + 1:i + 1])
+    recent = sum(move[i - POS_RECENT_DAYS + 1:i + 1])
+    before = trend - recent
+    if before >= POS_TREND_PT and recent <= -POS_TURN_PT:
+        return "Caution", trend, recent, "FII were adding longs, but cut them in the last 3 days"
+    if before <= -POS_TREND_PT and recent >= POS_TURN_PT:
+        return "Caution", trend, recent, "FII were adding shorts, but covered in the last 3 days"
+    if trend >= POS_TREND_PT and recent > -POS_TURN_PT:
+        return ("Bullish", trend, recent, "FII keep adding longs" if recent >= 0.3
+                else "FII added longs; the build-up has paused in the last 3 days")
+    if trend <= -POS_TREND_PT and recent < POS_TURN_PT:
+        return ("Bearish", trend, recent, "FII keep adding shorts" if recent <= -0.3
+                else "FII added shorts; the build-up has paused in the last 3 days")
+    return "Neutral", trend, recent, "No clear build-up in either direction"
+
+
+def positional(hist):
+    """Positional (multi-day) reading from FII stock futures. Describes the trend; it is not a forecast."""
+    rows, pct, move, lmove, smove, expiry = _pos_series(hist)
+    n = len(rows)
+    if n < POS_TREND_DAYS + 1:
+        return None
+    reading, trend, recent, reason = _pos_reading(move, n - 1)
+    win = pct[-POS_RANGE_DAYS:]
+    # track record: did Nifty move the reading's way over the next POS_HORIZON days?
+    close = {d: c for d, _, c in hist}
+    right = total = 0
+    for i in range(POS_TREND_DAYS, n - POS_HORIZON):
+        r = _pos_reading(move, i)[0]
+        c0, c1 = close.get(rows[i][0]), close.get(rows[i + POS_HORIZON][0])
+        if r in ("Bullish", "Bearish") and c0 and c1:
+            total += 1
+            right += (c1 > c0) == (r == "Bullish")
+    last5 = slice(n - 5, n)
+    return {
+        "data_date": rows[-1][0].isoformat(),
+        "reading": reading,
+        "reason": reason,
+        "long_pct": round(pct[-1], 1),
+        "trend_pts": round(trend, 2),
+        "trend_days": POS_TREND_DAYS,
+        "recent_pts": round(recent, 2),
+        "range_60d": [round(min(win), 1), round(max(win), 1)],
+        "longs_5d_pct": round(sum(lmove[last5]), 1),
+        "shorts_5d_pct": round(sum(smove[last5]), 1),
+        "expiry_in_window": any(expiry[n - POS_TREND_DAYS:]),
+        "series": [{"date": rows[i][0].isoformat(), "long_pct": round(pct[i], 2)}
+                   for i in range(max(0, n - 30), n)],
+        "study": POS_STUDY,
+        "record": {"right": right, "total": total, "horizon_days": POS_HORIZON,
+                   "pct": round(100 * right / total) if total else None,
+                   "since": rows[POS_TREND_DAYS][0].strftime("%d %b %Y")},
+    }
+
+
 def enrich(res, end: date | None = None):
     """Add nifty, buildup, hit rate and context notes to a compute() result (in place)."""
     end = end or date.today()
@@ -160,4 +244,5 @@ def enrich(res, end: date | None = None):
     res["hit_rate"] = hit_rate(hist_res, dates, closes)
     notes = extremes(hist_res) + streaks(hist_res)
     res["context"] = [{"text": n["text"], "tone": n["tone"]} for n in notes[:4]]
+    res["positional"] = positional(hist)
     return res

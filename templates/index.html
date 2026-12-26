@@ -26,7 +26,7 @@
   .big { font-size:26px; font-weight:700; }
   .pill { display:inline-block; padding:3px 10px; border-radius:999px; font-size:13px; font-weight:600; }
   .Bullish { color:var(--bull); background:var(--bullbg); } .Bearish { color:var(--bear); background:var(--bearbg); } .Neutral, .Mixed { color:var(--neu); background:var(--neubg); }
-  .Mixed { color:#92400e; background:#fef3c7; }
+  .Mixed, .Caution { color:#92400e; background:#fef3c7; }
   .pos { color:var(--bull); } .neg { color:var(--bear); }
   table { width:100%; border-collapse:collapse; font-size:13px; }
   th, td { padding:6px 8px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
@@ -225,6 +225,19 @@ function renderGlance() {
       <div class="sub" style="margin-top:8px">${hr.pct != null ? `Right about the next day <b>${hr.pct}%</b> of the time (${hr.right}/${hr.total} days since ${hr.since}). Coin flip = ~50%.` : ""}</div>
       <div style="margin-top:6px">${P.map(p => `${p} ${pill(last.participants[p].strength_view)}`).join(" ")}</div></div>`);
   cards.push(`<div class="card"><h3>20-day context</h3>${ctx.length ? ctx.map(c => `<div style="margin:5px 0">${pill(c.tone, "")} ${c.text}</div>`).join("") : '<div class="sub">No extremes or streaks today.</div>'}</div>`);
+  const pos = DATA.positional;
+  if (pos) {
+    const v = pos.series.map(x => x.long_pct), lo = Math.min(...v), hi = Math.max(...v), W = 220, H = 44;
+    const pts_ = v.map((y, i) => `${(i * W / (v.length - 1)).toFixed(1)},${(H - 4 - (y - lo) / ((hi - lo) || 1) * (H - 8)).toFixed(1)}`).join(" ");
+    const rec = pos.record || {};
+    cards.push(`<div class="card"><h3>Positional · FII stock futures</h3>
+      <span class="big pill ${pos.reading}">${pos.reading}</span>
+      <div style="margin-top:6px"><b>${pos.long_pct}% long</b>, ${pts(pos.trend_pts)} pt in ${pos.trend_days} days (last 3 days ${pts(pos.recent_pts)} pt)</div>
+      <div class="sub">${pos.reason}.</div>
+      <svg width="${W}" height="${H}" style="margin-top:6px" aria-label="FII stock futures long% over 30 days"><polyline fill="none" stroke="#2563eb" stroke-width="2" points="${pts_}"/></svg>
+      <div class="sub">Last 30 days (${lo.toFixed(1)}–${hi.toFixed(1)}%). 5 days: longs ${pos.longs_5d_pct > 0 ? "+" : ""}${pos.longs_5d_pct}%, shorts ${pos.shorts_5d_pct > 0 ? "+" : ""}${pos.shorts_5d_pct}%.${pos.expiry_in_window ? " Includes an expiry/rollover day, which is left out of the trend." : ""}</div>
+      <div class="sub" style="margin-top:4px">${pos.study ? `Describes the trend, not a forecast. Over ${pos.study.period}, Nifty moved its way ${pos.study.pct}% of the time over the next ${pos.study.horizon_days} days (${pos.study.right}/${pos.study.total}), no better than a coin flip.` : ""}${rec.pct != null ? ` Last 9 months: ${rec.pct}% (${rec.right}/${rec.total}), too few cases to trust.` : ""}</div></div>`);
+  }
   document.getElementById("glance").innerHTML = cards.join("");
 }
 
