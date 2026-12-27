@@ -3,6 +3,7 @@
 Used by the GitHub Actions workflow, and can also run on your PC:
     python daily_job.py            -> builds site/index.html, sends Telegram if configured
     python daily_job.py --check    -> only tests that NSE can be downloaded from here
+    python daily_job.py --sample   -> sends the latest message, marked SAMPLE, to your own chat only
     python daily_job.py --send     -> sends the message saved by an earlier run with DEFER_SEND=true
 
 In the GitHub workflow the message is saved first (DEFER_SEND=true) and sent only after
@@ -158,11 +159,27 @@ def send_saved():
         send_telegram(None, text=json.load(f)["text"])
 
 
+def send_sample():
+    """Send the latest message to the first private chat only. Channels and groups have negative
+    ids and are skipped. The page isn't touched, so scheduled messages still go out as usual."""
+    ids = [c.strip() for c in os.environ.get("TELEGRAM_CHAT_ID", "").replace(";", ",").split(",")]
+    private = [c for c in ids if c.isdigit()]
+    if not private:
+        sys.exit("No private chat id in TELEGRAM_CHAT_ID; nothing sent")
+    os.environ["TELEGRAM_CHAT_ID"] = private[0]
+    today = datetime.now(IST).date()
+    res = enrich(compute(last_trading_days(4, end=today)), end=today)
+    text = "<i>SAMPLE \u00B7 sent only to you</i>\n\n" + telegram_message(res, os.environ.get("PAGE_URL"))
+    send_telegram(None, text=text)
+
+
 def main():
     if "--check" in sys.argv:
         sys.exit(check())
     if "--send" in sys.argv:
         return send_saved()
+    if "--sample" in sys.argv:
+        return send_sample()
     now = datetime.now(IST)
     today = now.date()
     scheduled = os.environ.get("SCHEDULED") == "true"
