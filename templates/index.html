@@ -84,6 +84,7 @@
 
   <div id="content" style="display:none">
     <div class="bias" id="bias"></div>
+    <div id="niftyCard" style="margin-top:14px"></div>
 
     <div class="section">What FII, Pro, DII and Client did</div>
     <div class="card" style="overflow-x:auto"><table id="whatTable"></table></div>
@@ -227,10 +228,10 @@ function renderGlance() {
   const last = DATA.daily[DATA.daily.length - 1];
   const n = last.nifty;
   const cards = [];
-  if (n) cards.push(`<div class="card"><h3>Nifty 50 · ${last.date}</h3>
+  document.getElementById("niftyCard").innerHTML = !n ? "" : `<div class="card"><h3>Nifty 50 · ${last.date}</h3>
       <div class="big">${n.close.toLocaleString("en-IN", {maximumFractionDigits: 0})} <span class="${cls(n.chg)}" style="font-size:18px">${n.pct > 0 ? "+" : ""}${n.pct.toFixed(2)}%</span></div>
       <div style="margin-top:6px">${pill(last.buildup_view || "Neutral", "")} <b>${last.buildup || ""}</b></div>
-      <div class="sub" style="margin-top:6px">Price ${n.chg > 0 ? "up" : "down"}, index futures open interest ${n.oi_chg > 0 ? "up" : "down"} ${fmt(n.oi_chg)} contracts.</div></div>`);
+      <div class="sub" style="margin-top:6px">Price ${n.chg > 0 ? "up" : "down"}, index futures open interest ${n.oi_chg > 0 ? "up" : "down"} ${fmt(n.oi_chg)} contracts.</div></div>`;
   const md = DATA.bias.multi_day;
   cards.push(`<div class="card"><h3>Last few days</h3>` +
     md.main.map(m => `<div class="dayline">${arrow(m.tone)} <b>${m.title}</b>: ${m.text}<span class="tag" style="font-size:13px">Now ${m.level}</span></div>`).join("") +
