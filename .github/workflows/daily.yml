@@ -19,6 +19,10 @@ on:
         description: "Only test that NSE can be downloaded"
         type: boolean
         default: true
+      page_only:
+        description: "Update the page without sending Telegram"
+        type: boolean
+        default: false
 
 # One run at a time, so two late runs can't both send.
 concurrency:
@@ -83,7 +87,7 @@ jobs:
 
       # Sent only once the page is live, so the next run sees it was sent and stays quiet.
       - name: Send Telegram
-        if: ${{ steps.job.outputs.publish == 'true' }}
+        if: ${{ steps.job.outputs.publish == 'true' && inputs.page_only != true }}
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

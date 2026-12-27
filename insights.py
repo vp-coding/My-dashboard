@@ -4,6 +4,10 @@
 - Running hit rate of the strength method (how often it called the next day right)
 - 20-day context: FII index futures long% extremes and buying/selling streaks
 - Positional view: the multi-day trend of FII stock futures positions
+- Bias: the one daily conclusion shown on the page and in Telegram (FII + Pro)
+
+The live option program reads the data in the published page, so keep the existing keys
+even where the page itself no longer shows them.
 
 Everything comes from NSE's public archive files and is cached in ./cache.
 """
@@ -217,6 +221,36 @@ def positional(hist):
     }
 
 
+BIAS_DAYS = 10    # trading days shown in the bias history
+
+
+def bias_reason(fii: str, pro: str) -> str:
+    """One plain sentence on why the FII + Pro bias reads as it does."""
+    if fii == pro:
+        return "FII and Pro both had no clear side" if fii == "Neutral" else f"FII and Pro were both {fii.lower()}"
+    if "Neutral" not in (fii, pro):
+        return f"FII were {fii.lower()} and Pro were {pro.lower()}: opposite sides, so neutral"
+    lead, view = ("Pro", pro) if fii == "Neutral" else ("FII", fii)
+    return f"{lead} were {view.lower()} and {'FII' if lead == 'Pro' else 'Pro'} had no clear side"
+
+
+def bias(hist_res, closes):
+    """The one daily bias: FII and Pro net positions. Same side = that side, opposite = Neutral;
+    if only one of them is neutral, the other decides. Describes the day; it is not a forecast."""
+    rows = []
+    for i, day in enumerate(hist_res["daily"]):
+        c0, c1 = closes[i], closes[i + 1]
+        p = day["participants"]
+        rows.append({"date": day["date"], "bias": day["conclusion_fii_pro"],
+                     "fii": p["FII"]["view"], "fii_score": p["FII"]["score"],
+                     "pro": p["Pro"]["view"], "pro_score": p["Pro"]["score"],
+                     "nifty_pct": round(100 * (c1 / c0 - 1), 2) if c0 and c1 else None})
+    if not rows:
+        return None
+    last = rows[-1]
+    return {**last, "reason": bias_reason(last["fii"], last["pro"]), "history": rows[-BIAS_DAYS:]}
+
+
 def enrich(res, end: date | None = None):
     """Add nifty, buildup, hit rate and context notes to a compute() result (in place)."""
     end = end or date.today()
@@ -245,4 +279,5 @@ def enrich(res, end: date | None = None):
     notes = extremes(hist_res) + streaks(hist_res)
     res["context"] = [{"text": n["text"], "tone": n["tone"]} for n in notes[:4]]
     res["positional"] = positional(hist)
+    res["bias"] = bias(hist_res, closes)
     return res

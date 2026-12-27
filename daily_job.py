@@ -77,50 +77,27 @@ def short_num(n: int) -> str:
 
 
 def telegram_message(res, page_url=None, morning=False) -> str:
-    """Short, colour-coded summary (Telegram HTML)."""
-    d = res["daily"][-1]
-    if morning:
-        lines = ["\U0001F305 <b>Morning reminder \u00B7 NSE F&amp;O bias</b>",
-                 f"<i>Data from the last trading day, {d['date']}</i>"]
-    else:
-        lines = [f"\U0001F4CA <b>NSE F&amp;O View \u00B7 {d['date']}</b>"]
-    n = d.get("nifty")
-    if n:
-        bu = d.get("buildup", "")
-        lines.append(f"Nifty {n['close']:,.0f} ({n['pct']:+.2f}%) \u00B7 <b>{bu}</b> {EMO.get(d.get('buildup_view'), '')}")
-    hr = res.get("hit_rate") or {}
-    bias = d["strength_conclusion"]
-    rel = f" \u2014 right {hr['pct']}% of days since {hr['since'][:6]}" if hr.get("pct") is not None else ""
-    lines += ["", f"{EMO[bias]} <b>Bias: {bias.upper()}</b> <i>(strength method{rel})</i>"]
-    lines.append(" \u00B7 ".join(f"{p} {EMO[d['participants'][p]['strength_view']]}" for p in ("FII", "Pro", "Client", "DII")))
+    """Short message that leads with the one FII + Pro bias (Telegram HTML)."""
+    d, b = res["daily"][-1], res["bias"]
+    lines = [f"{EMO[b['bias']]} <b>BIAS: {b['bias'].upper()}</b>",
+             f"\U0001F305 Morning reminder \u00B7 data of {d['date']}" if morning
+             else f"NSE F&amp;O positions \u00B7 {d['date']}",
+             "", f"{b['reason']}."]
+    for name, view, score in (("FII", b["fii"], b["fii_score"]), ("Pro", b["pro"], b["pro_score"])):
+        lines.append(f"{EMO[view]} <b>{name}</b> {view} (score {score:+d} of 6)".replace("score -", "score \u2212"))
 
-    ctx = res.get("context") or []
-    if ctx:
-        lines.append("")
-        lines += [f"\U0001F4CC {c['text']}" for c in ctx[:3]]
-
-    pos = res.get("positional")
-    if pos:
-        mark = {**EMO, "Caution": "\U0001F7E0\u26A0"}.get(pos["reading"], "")
-        st = pos.get("study") or {}
-        rec_txt = (f" Trend view, not a forecast: over 3 years it matched Nifty's next {st['horizon_days']} days"
-                   f" only {st['pct']}% of the time." if st else "")
-        lines += ["", f"\U0001F9ED <b>Positional \u00B7 FII stock futures</b>",
-                  f"{mark} <b>{pos['reading']}</b> \u00B7 {pos['long_pct']}% long "
-                  f"({pos['trend_pts']:+.1f} pt in {pos['trend_days']} days)",
-                  f"<i>{pos['reason']}.{rec_txt}</i>"]
-
-    who = ("FII", "Pro", "DII", "Client")
+    who = ("FII", "Pro")
     table = [" " * 9 + "  ".join(f"{p:<3}" for p in who)]
     for i, row in enumerate(d["participants"]["FII"]["rows"]):
         cells = "  ".join(DOT[d["participants"][p]["rows"][i]["vote"]] for p in who)
         table.append(f"{SHORT[row['segment']]:<9}{cells}")
-    lines += ["", f"<b>{'By category' if morning else 'Today by category'}</b>",
-              "<pre>" + "\n".join(table) + "</pre>",
-              "<i>\u25B2 bullish \u00B7 \u25BC bearish \u00B7 \u25AC no change. Put buying counts as bearish.</i>"]
+    lines += ["", "<pre>" + "\n".join(table) + "</pre>"]
+    n = d.get("nifty")
+    if n:
+        lines.append(f"Nifty that day: {n['close']:,.0f} ({n['pct']:+.2f}%)")
     fut = res["segments"]["Index Future"]["FII"]
-    lines += ["", f"FII index futures: {fut['long_pct'][-1]:.0f}% long, net {short_num(fut['net'][-1])}",
-              f"<i>Votes {d['overall_score']:+d} \u00B7 Final {d['final']} \u00B7 Not investment advice</i>"]
+    lines += [f"FII index futures: {fut['long_pct'][-1]:.0f}% long, net {short_num(fut['net'][-1])}",
+              "", "<i>Shows what FII and Pro did that day. Not a forecast or investment advice.</i>"]
     if page_url:
         lines += [f'\U0001F517 <a href="{page_url}">Open full dashboard</a>']
     return "\n".join(lines)
@@ -218,7 +195,8 @@ def main():
     res = enrich(compute(days), end=today)
     res["summary"] = text_summary(res)
     res["generated"] = datetime.now(IST).strftime("%d %b %Y %I:%M %p IST")
-    if morning:
+    # A manual rebuild keeps the marker, so the morning reminder isn't sent twice.
+    if morning or page_has(f'"morning_sent": "{today}"'):
         res["morning_sent"] = str(today)
     build_site(res)
     if os.environ.get("DEFER_SEND") == "true":
