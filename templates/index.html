@@ -61,6 +61,9 @@
   .bias .why { font-size:17px; color:var(--text); margin-bottom:8px; }
   .bias .sub { margin-top:10px; }
   .dayline { margin:7px 0; }
+  #whatTable { font-size:14px; }
+  #whatTable .own td { background:#f3f6fc; border-bottom:0; }
+  @media (max-width:600px) { #whatTable { font-size:11px; } #whatTable th, #whatTable td { padding:7px 2px; } #whatTable td:first-child { white-space:normal; } #whatTable .pill { font-size:10px; padding:2px 4px; } .card:has(> #whatTable) { padding:10px 8px; } }
   @media (max-width:600px) { .g4 { grid-template-columns:minmax(0,1fr); } .bias .word { font-size:36px; } .g2 { grid-template-columns:minmax(0,1fr); } main { padding:12px; } }
 </style>
 </head>
@@ -81,6 +84,10 @@
 
   <div id="content" style="display:none">
     <div class="bias" id="bias"></div>
+
+    <div class="section">What FII, Pro, DII and Client did</div>
+    <div class="card" style="overflow-x:auto"><table id="whatTable"></table></div>
+    <div class="sub" style="margin-top:8px">Change in contracts from the previous trading day, bought minus sold. ▲ is bullish, ▼ is bearish. Puts are reversed, so buying puts is bearish. The last row is each one's own bias, with the score from −6 to +6 in brackets. Only FII and Pro decide the main bias.</div>
 
     <div class="section">Combined view (same layout and colors as your Excel Dashboard sheet)</div>
     <div class="card xl" style="overflow-x:auto">
@@ -253,6 +260,13 @@ function render() {
   box.innerHTML = `<b>Bias · ${bs.date}</b><div class="word">${ARROW[bs.bias]} ${bs.bias.toUpperCase()}</div><div class="why">${bs.reason}.</div>` +
     P.map(p => `<span style="white-space:nowrap;color:var(--text)">${p} ${pill(last.participants[p].view, " " + fmt(last.participants[p].score))}</span>`).join(" &nbsp; ") +
     `<div class="sub">Shows what FII and Pro did that day. Not a forecast: from 2022 to 2026, Nifty moved the same way the next day 52% of the time (516 of 986). Not investment advice.</div>`;
+  const W = ["FII", "Pro", "DII", "Client"], side = v => v > 0 ? "Bullish" : v < 0 ? "Bearish" : "Neutral";
+  document.getElementById("whatTable").innerHTML =
+    `<tr><th>Category</th>${W.map(p => `<th>${p}</th>`).join("")}</tr>` +
+    last.participants.FII.rows.map((r, i) => `<tr><td>${r.segment}s</td>${W.map(p => { const x = last.participants[p].rows[i];
+      return `<td class="${cls(x.vote)}"><b>${fmt(x.chg_net)}</b> ${arrow(side(x.vote))}</td>`; }).join("")}</tr>`).join("") +
+    `<tr class="own"><td><b>Bias (score)</b></td>${W.map(p => { const v = last.participants[p];
+      return `<td>${pill(v.view, ` (${fmt(v.score)})`)}</td>`; }).join("")}</tr>`;
   document.getElementById("latestDate").textContent = last.date + " (vs previous trading day)";
 
   document.getElementById("partCards").innerHTML = P.map(p => {
