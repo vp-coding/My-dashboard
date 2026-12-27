@@ -61,6 +61,11 @@
   .bias .why { font-size:17px; color:var(--text); margin-bottom:8px; }
   .bias .sub { margin-top:10px; }
   .dayline { margin:7px 0; }
+  .foldbar { margin:22px 0 10px; text-align:right; }
+  .foldbar button { background:var(--card); color:var(--text); border:1px solid var(--line); padding:7px 12px; font-size:13px; }
+  .fold { border:1px solid var(--line); border-radius:12px; background:var(--card); margin-bottom:10px; }
+  .fold > summary { padding:14px 16px; font-size:16px; font-weight:700; cursor:pointer; }
+  .fold > .inner { padding:2px 12px 14px; }
   #whatTable { font-size:14px; }
   #whatTable .own td { background:#f3f6fc; border-bottom:0; }
   @media (max-width:600px) { #whatTable { font-size:11px; } #whatTable th, #whatTable td { padding:7px 2px; } #whatTable td:first-child { white-space:normal; } #whatTable .pill { font-size:10px; padding:2px 4px; } .card:has(> #whatTable) { padding:10px 8px; } }
@@ -90,7 +95,9 @@
     <div class="card" style="overflow-x:auto"><table id="whatTable"></table></div>
     <div class="sub" style="margin-top:8px">Change in contracts from the previous trading day, bought minus sold. ▲ is bullish, ▼ is bearish. Puts are reversed, so buying puts is bearish. The last row is each one's own bias, with the score from −6 to +6 in brackets. Only FII and Pro decide the main bias.</div>
 
-    <div class="section">Combined view (same layout and colors as your Excel Dashboard sheet)</div>
+    <div class="foldbar"><button id="foldAll" type="button">Open all sections</button></div>
+    <details class="fold"><summary>Combined view (same layout and colors as your Excel Dashboard sheet)</summary>
+      <div class="inner">
     <div class="card xl" style="overflow-x:auto">
       <div class="banner"><span id="xlDates"></span><span>Green = bullish for the market, Red = bearish, Grey = no change</span></div>
       <div class="xl-wrap">
@@ -98,26 +105,38 @@
         <div id="xlSummary"></div>
       </div>
     </div>
-
-    <div class="section">Today at a glance</div>
+      </div>
+    </details>
+    <details class="fold"><summary>Recent trend and positions</summary>
+      <div class="inner">
     <div class="grid g4" id="glance"></div>
-
-    <div class="section">Who did what on <span id="latestDate"></span></div>
+      </div>
+    </details>
+    <details class="fold"><summary>Who did what on <span id="latestDate"></span></summary>
+      <div class="inner">
     <div class="grid g4" id="partCards"></div>
-
-    <div class="section">Day-by-day view</div>
+      </div>
+    </details>
+    <details class="fold"><summary>Day-by-day view</summary>
+      <div class="inner">
     <div class="card" style="overflow-x:auto"><table id="viewTable"></table>
       <div class="sub" style="margin-top:8px"><b>Score</b>: each of the 6 categories gives +1 if the participant bought net, −1 if they sold net. Puts are inverted, so put buying counts as bearish. The range is −6 to +6.<br>
       <b>Bias</b>: FII and Pro on the same side gives that side, and opposite sides give Neutral. If only one of them is neutral, the other decides. Client and DII are shown for information and do not change the bias.<br>
       <b>Bullish share shift</b>: how much the bullish share of each position moved, in percentage points, averaged over the 6 categories. Bullish share = long ÷ (long + short) for futures and calls, and short ÷ (long + short) for puts, because put writers are bullish.</div></div>
-
-    <div class="section">Bias over the last 10 trading days</div>
+      </div>
+    </details>
+    <details class="fold"><summary>Bias over the last 10 trading days</summary>
+      <div class="inner">
     <div class="card" style="overflow-x:auto"><table id="histTable"></table></div>
-
-    <div class="section">Heatmap: bullish share shift per category (latest day, percentage points)</div>
+      </div>
+    </details>
+    <details class="fold"><summary>Heatmap: bullish share shift per category (latest day, percentage points)</summary>
+      <div class="inner">
     <div class="card" style="overflow-x:auto"><table id="heatTable"></table></div>
-
-    <div class="section">Trend by category</div>
+      </div>
+    </details>
+    <details class="fold" id="trendFold"><summary>Trend by category</summary>
+      <div class="inner">
     <div class="tabs" id="segTabs"></div>
     <div class="grid g2">
       <div class="card"><h3 id="netTitle">Net position</h3><div class="chartbox"><canvas id="netChart"></canvas></div></div>
@@ -125,9 +144,13 @@
       <div class="card"><h3 id="pctTitle">Bullish share %</h3><div class="chartbox"><canvas id="fiiPct"></canvas></div></div>
       <div class="card"><h3>Detail table for selected category</h3><div style="overflow-x:auto"><table id="segTable"></table></div></div>
     </div>
-
-    <div class="section">Text summary</div>
+      </div>
+    </details>
+    <details class="fold"><summary>Text summary</summary>
+      <div class="inner">
     <div class="card"><pre id="summary"></pre></div>
+      </div>
+    </details>
   </div>
 </main>
 
@@ -302,8 +325,7 @@ function render() {
 
   document.getElementById("segTabs").innerHTML = segs.map(s => `<button class="${s === seg ? 'active' : ''}" data-s="${s}">${s}</button>`).join("");
   document.querySelectorAll("#segTabs button").forEach(b => b.onclick = () => { seg = b.dataset.s; render(); });
-  drawSeg();
-  drawFii();
+  drawTrend();
   document.getElementById("summary").textContent = DATA.summary.split("\n")
     .filter(l => !/^(FINAL:|  Method [12]|  FII \+ Pro only)/.test(l))
     .map(l => l.replace(/(strength \S+ pts) -> \w+$/, "$1").replace("strength", "bullish share shift")).join("\n")
@@ -311,16 +333,30 @@ function render() {
 }
 
 function mk(id, cfg) { if (charts[id]) charts[id].destroy(); charts[id] = new Chart(document.getElementById(id), cfg); }
-const opts = { responsive:true, maintainAspectRatio:false, interaction:{mode:"index", intersect:false},
+const opts = { responsive:true, maintainAspectRatio:false, animation:false, interaction:{mode:"index", intersect:false},
   plugins:{ tooltip:{ callbacks:{ label: c => `${c.dataset.label}: ${fmt(c.parsed.y)}` } } },
   scales:{ y:{ ticks:{ callback: v => (v/1000).toLocaleString("en-IN") + "k" } } } };
+
+// Charts are drawn only while their section is open, because a closed section has no size
+function drawTrend() {
+  if (!DATA || !document.getElementById("trendFold").open) return;
+  drawSeg();
+  drawFii();
+}
+document.getElementById("trendFold").addEventListener("toggle", drawTrend);
+
+const folds = [...document.querySelectorAll(".fold")], foldAll = document.getElementById("foldAll");
+const foldLabel = () => { foldAll.textContent = folds.every(f => f.open) ? "Close all sections" : "Open all sections"; };
+foldAll.onclick = () => { const open = !folds.every(f => f.open); folds.forEach(f => f.open = open); foldLabel(); };
+folds.forEach(f => f.addEventListener("toggle", foldLabel));
 
 function drawSeg() {
   const S = DATA.segments[seg];
   document.getElementById("netTitle").textContent = `${seg}: net position`;
   document.getElementById("chgTitle").textContent = `${seg}: daily change in net position` + (DATA.segment_sign[seg] < 0 ? " (put buying = bearish)" : "");
   mk("netChart", { type:"line", data:{ labels:DATA.dates, datasets:P.map(p => ({ label:p, data:S[p].net, borderColor:COLORS[p], backgroundColor:COLORS[p], tension:.25 })) }, options:opts });
-  mk("chgChart", { type:"bar", data:{ labels:DATA.dates.slice(1), datasets:P.map(p => ({ label:p, data:S[p].chg_net.slice(1), backgroundColor:COLORS[p] })) }, options:opts });
+  mk("chgChart", { type:"bar", data:{ labels:DATA.dates.slice(1), datasets:P.map(p => ({ label:p, data:S[p].chg_net.slice(1), backgroundColor:COLORS[p] })) },
+    options:{ ...opts, scales:{ x:{ offset:true, grid:{ offset:true } }, y:{ ...opts.scales.y } } } });
   document.getElementById("segTable").innerHTML =
     `<tr><th>${seg}</th>${DATA.dates.map(d => `<th>${d}</th>`).join("")}</tr>` +
     P.map(p => `<tr><td><b>${p}</b> long</td>${S[p].long.map(fmtAbs).map(v => `<td>${v}</td>`).join("")}</tr>
