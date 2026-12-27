@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
-from insights import enrich
+from insights import enrich, short_num
 from nse_data import compute, fetch_day, last_trading_days, text_summary
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -67,38 +67,38 @@ MORNING_AT = (8, 30)
 MORNING_UNTIL_HOUR = 11
 
 
-def short_num(n: int) -> str:
-    """Indian-style short numbers: 1,03,395 -> 1.03L, 27,708 -> 27.7K."""
-    a, sign = abs(n), "+" if n > 0 else "\u2212" if n < 0 else ""
-    if a >= 1_00_000:
-        return f"{sign}{a / 1_00_000:.2f}L"
-    if a >= 1_000:
-        return f"{sign}{a / 1_000:.1f}K"
-    return f"{sign}{a}"
+OTHER_LINES = 5    # multi-day lines beyond the three FII lines
 
 
 def telegram_message(res, page_url=None, morning=False) -> str:
-    """Short message that leads with the one FII + Pro bias (Telegram HTML)."""
+    """Leads with the one FII + Pro bias, then the details behind it (Telegram HTML)."""
     d, b = res["daily"][-1], res["bias"]
+    parts = d["participants"]
     lines = [f"{EMO[b['bias']]} <b>BIAS: {b['bias'].upper()}</b>",
              f"\U0001F305 Morning reminder \u00B7 data of {d['date']}" if morning
-             else f"NSE F&amp;O positions \u00B7 {d['date']}",
-             "", f"{b['reason']}."]
-    for name, view, score in (("FII", b["fii"], b["fii_score"]), ("Pro", b["pro"], b["pro_score"])):
-        lines.append(f"{EMO[view]} <b>{name}</b> {view} (score {score:+d} of 6)".replace("score -", "score \u2212"))
-
-    who = ("FII", "Pro")
-    table = [" " * 9 + "  ".join(f"{p:<3}" for p in who)]
-    for i, row in enumerate(d["participants"]["FII"]["rows"]):
-        cells = "  ".join(DOT[d["participants"][p]["rows"][i]["vote"]] for p in who)
-        table.append(f"{SHORT[row['segment']]:<9}{cells}")
-    lines += ["", "<pre>" + "\n".join(table) + "</pre>"]
+             else f"\U0001F4CA NSE F&amp;O positions \u00B7 {d['date']}",
+             f"{b['reason']}."]
     n = d.get("nifty")
     if n:
-        lines.append(f"Nifty that day: {n['close']:,.0f} ({n['pct']:+.2f}%)")
-    fut = res["segments"]["Index Future"]["FII"]
-    lines += [f"FII index futures: {fut['long_pct'][-1]:.0f}% long, net {short_num(fut['net'][-1])}",
-              "", "<i>Shows what FII and Pro did that day. Not a forecast or investment advice.</i>"]
+        lines.append(f"Nifty {n['close']:,.0f} ({n['pct']:+.2f}%) \u00B7 <b>{d.get('buildup', '')}</b> {EMO.get(d.get('buildup_view'), '')}")
+    who = ("FII", "Pro", "DII", "Client")
+    lines += ["", "<b>Who was on which side</b> <i>(score out of 6)</i>",
+              " \u00B7 ".join(f"{p} {EMO[parts[p]['view']]} {parts[p]['score']:+d}".replace("-", "\u2212") for p in who)]
+
+    md = b["multi_day"]
+    lines += ["", "<b>Last few days</b>"]
+    for m in md["main"]:
+        lines.append(f"\U0001F4CC <b>{m['title']}</b>: {m['text']} {EMO[m['tone']]}\n      Now {m['level']}")
+    lines += [f"\U0001F4CC {o['text']} {EMO[o['tone']]}" for o in md["others"][:OTHER_LINES]]
+
+    table = [" " * 9 + "  ".join(f"{p:<3}" for p in who)]
+    for i, row in enumerate(parts["FII"]["rows"]):
+        cells = "  ".join(DOT[parts[p]["rows"][i]["vote"]] for p in who)
+        table.append(f"{SHORT[row['segment']]:<9}{cells}")
+    lines += ["", f"<b>{'By category' if morning else 'Today by category'}</b>",
+              "<pre>" + "\n".join(table) + "</pre>",
+              "<i>\u25B2 bullish \u00B7 \u25BC bearish \u00B7 \u25AC no change. Put buying counts as bearish.</i>",
+              "", "<i>Bias = FII + Pro. It shows what they did that day. Not a forecast or investment advice.</i>"]
     if page_url:
         lines += [f'\U0001F517 <a href="{page_url}">Open full dashboard</a>']
     return "\n".join(lines)

@@ -234,6 +234,64 @@ def bias_reason(fii: str, pro: str) -> str:
     return f"{lead} were {view.lower()} and {'FII' if lead == 'Pro' else 'Pro'} had no clear side"
 
 
+def short_num(n: int) -> str:
+    """Indian-style short numbers: 1,03,395 -> +1.03L, 27,708 -> +27.7K."""
+    a, sign = abs(n), "+" if n > 0 else "\u2212" if n < 0 else ""
+    if a >= 1_00_000:
+        return f"{sign}{a / 1_00_000:.2f}L"
+    if a >= 1_000:
+        return f"{sign}{a / 1_000:.1f}K"
+    return f"{sign}{a}"
+
+
+SUM_DAYS = 5      # trading days added up in the FII futures lines
+
+
+def multi_day(hist_res):
+    """What the big positions did over several days. FII futures and index options always come first
+    (`main`), then 20-day highs and lows, then every other run of MIN_STREAK days or more."""
+    main = []
+    last = hist_res["daily"][-1]["participants"]["FII"]["rows"]
+    for si, row in enumerate(last):
+        if row["segment"] not in ("Index Future", "Stock Future"):
+            continue
+        moves = [d["participants"]["FII"]["rows"][si]["chg_net"] for d in hist_res["daily"]]
+        sign = (moves[-1] > 0) - (moves[-1] < 0)
+        run = 0
+        while sign and run < len(moves) and moves[-1 - run] * sign > 0:
+            run += 1
+        verb, days = "bought" if sign > 0 else "sold", min(SUM_DAYS, len(moves))
+        total = sum(moves[-days:])
+        if run > 1:
+            text = f"{verb} {run} days in a row ({short_num(sum(moves[-run:]))} in total)"
+        elif run:
+            link = "but" if total * sign < 0 else "and"
+            text = f"{verb} on the last day ({short_num(moves[-1])}), {link} {short_num(total)} over {days} days"
+        else:
+            text = f"no change on the last day, {short_num(total)} over {days} days"
+        seg = hist_res["segments"][row["segment"]]["FII"]
+        main.append({"title": f"FII {row['segment'].lower()}s", "tone": {1: "Bullish", -1: "Bearish", 0: "Neutral"}[sign],
+                     "text": text,
+                     "level": f"{seg['long_pct'][-1]:.0f}% long, net {short_num(seg['net'][-1])}"})
+    def options(segment):
+        si = next(i for i, r in enumerate(last) if r["segment"] == segment)
+        moves = [d["participants"]["FII"]["rows"][si]["chg_net"] for d in hist_res["daily"][-SUM_DAYS:]]
+        return sum(moves), hist_res["segments"][segment]["FII"]["net"][-1]
+
+    (calls, net_calls), (puts, net_puts) = options("Index Call"), options("Index Put")
+    main.append({"title": "FII index options",
+                 "tone": "Bearish" if calls < 0 < puts else "Bullish" if puts < 0 < calls else "Neutral",
+                 "text": f"calls {short_num(calls)}, puts {short_num(puts)} over {min(SUM_DAYS, len(hist_res['daily']))} days",
+                 "level": f"net calls {short_num(net_calls)}, net puts {short_num(net_puts)}"})
+    others = [n for n in extremes(hist_res) + streaks(hist_res, PARTICIPANTS_ORDER)
+              if not (n["text"].startswith("FII") and n["days"] != 99
+                      and ("index futures" in n["text"] or "stock futures" in n["text"]))]
+    return {"main": main, "others": [{"text": n["text"], "tone": n["tone"]} for n in others]}
+
+
+PARTICIPANTS_ORDER = ("FII", "Pro", "Client", "DII")
+
+
 def bias(hist_res, closes):
     """The one daily bias: FII and Pro net positions. Same side = that side, opposite = Neutral;
     if only one of them is neutral, the other decides. Describes the day; it is not a forecast."""
@@ -244,11 +302,13 @@ def bias(hist_res, closes):
         rows.append({"date": day["date"], "bias": day["conclusion_fii_pro"],
                      "fii": p["FII"]["view"], "fii_score": p["FII"]["score"],
                      "pro": p["Pro"]["view"], "pro_score": p["Pro"]["score"],
+                     "client_score": p["Client"]["score"], "dii_score": p["DII"]["score"],
                      "nifty_pct": round(100 * (c1 / c0 - 1), 2) if c0 and c1 else None})
     if not rows:
         return None
     last = rows[-1]
-    return {**last, "reason": bias_reason(last["fii"], last["pro"]), "history": rows[-BIAS_DAYS:]}
+    return {**last, "reason": bias_reason(last["fii"], last["pro"]), "history": rows[-BIAS_DAYS:],
+            "multi_day": multi_day(hist_res)}
 
 
 def enrich(res, end: date | None = None):
