@@ -123,12 +123,12 @@ def send_telegram(res, page_url=None, morning=False, text=None):
         raise SystemExit("Telegram: no message could be sent")
 
 
-def set_output(publish: bool):
+def set_output(publish: bool, morning: bool = False):
     """Tell the GitHub workflow whether to deploy the page."""
     out = os.environ.get("GITHUB_OUTPUT")
     if out:
         with open(out, "a") as f:
-            f.write(f"publish={'true' if publish else 'false'}\n")
+            f.write(f"publish={'true' if publish else 'false'}\nmorning={'true' if morning else 'false'}\n")
 
 
 def page_has(marker: str) -> bool:
@@ -143,7 +143,10 @@ def page_has(marker: str) -> bool:
 
 
 def is_morning_run() -> bool:
-    """The workflow passes the cron line that fired; hours 2 and 3 UTC are the morning slots."""
+    """MORNING is set when the outside timer started the run. Otherwise the workflow passes the
+    cron line that fired; hours 2 and 3 UTC are the morning slots."""
+    if os.environ.get("MORNING") == "true":
+        return True
     parts = os.environ.get("CRON", "").split()
     return len(parts) == 5 and parts[1] in ("2", "3")
 
@@ -187,7 +190,7 @@ def main():
     if morning:
         if now.hour >= MORNING_UNTIL_HOUR:
             return skip("Too late for the morning reminder")
-        if page_has(f'"morning_sent": "{today}"'):
+        if os.environ.get("MORNING_SENT") == "true" or page_has(f'"morning_sent": "{today}"'):
             return skip("This morning's reminder was already sent")
         wait = (now.replace(hour=MORNING_AT[0], minute=MORNING_AT[1], second=0, microsecond=0) - now).total_seconds()
         if wait > 0:
@@ -222,7 +225,7 @@ def main():
         print("Message saved; it is sent after the page deploys")
     else:
         send_telegram(res, os.environ.get("PAGE_URL"), morning)
-    set_output(True)
+    set_output(True, morning)
 
 
 if __name__ == "__main__":

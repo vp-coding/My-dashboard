@@ -13,8 +13,14 @@ on:
     # late; an early run waits until 8:30, and only one of them sends.
     - cron: "2,17,32,47 2 * * 1-5"
     - cron: "2,17,32 3 * * 1-5"
+    # GitHub skipped the whole morning on 29 Dec 2026, so an outside timer also starts this workflow
+    # at about 8:22 AM IST with "morning" ticked. The lines above stay as the backup.
   workflow_dispatch:
     inputs:
+      morning:
+        description: "Send this morning's 8:30 AM reminder, unless it was already sent"
+        type: boolean
+        default: false
       check_only:
         description: "Only test that NSE can be downloaded"
         type: boolean
@@ -57,14 +63,27 @@ jobs:
           key: nse-${{ github.run_id }}
           restore-keys: nse-
 
+      # Second guard against sending the morning reminder twice, next to the marker on the page.
+      # Runs never overlap (see concurrency), so this always sees what the run before it saved.
+      - id: day
+        run: echo "ist=$(TZ=Asia/Kolkata date +%F)" >> "$GITHUB_OUTPUT"
+      - name: Was this morning's reminder already sent?
+        id: sent
+        uses: actions/cache/restore@v4
+        with:
+          path: morning-sent.txt
+          key: morning-sent-${{ steps.day.outputs.ist }}
+
       - name: Test NSE download
         run: python daily_job.py --check
 
       - name: Build dashboard
         id: job
-        if: ${{ github.event_name == 'schedule' || (inputs.check_only == false && inputs.sample_only != true) }}
+        if: ${{ github.event_name == 'schedule' || inputs.morning == true || (inputs.check_only == false && inputs.sample_only != true) }}
         env:
-          SCHEDULED: ${{ github.event_name == 'schedule' }}
+          SCHEDULED: ${{ github.event_name == 'schedule' || inputs.morning == true }}
+          MORNING: ${{ inputs.morning == true }}
+          MORNING_SENT: ${{ steps.sent.outputs.cache-hit == 'true' }}
           DEFER_SEND: "true"
           CRON: ${{ github.event.schedule }}
           PAGE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
@@ -88,6 +107,15 @@ jobs:
       - id: deploy
         if: ${{ steps.job.outputs.publish == 'true' }}
         run: echo "page_url=${{ steps.deploy_first.outputs.page_url || steps.deploy_retry.outputs.page_url }}" >> "$GITHUB_OUTPUT"
+
+      # Saved just before sending: if sending fails there is no second try, but never a second message.
+      - if: ${{ steps.job.outputs.morning == 'true' }}
+        run: date > morning-sent.txt
+      - if: ${{ steps.job.outputs.morning == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: morning-sent.txt
+          key: morning-sent-${{ steps.day.outputs.ist }}
 
       # Sent only once the page is live, so the next run sees it was sent and stays quiet.
       - name: Send Telegram
