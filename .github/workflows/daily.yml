@@ -1,134 +1,24 @@
 name: Daily NSE participant OI
-
 on:
-  schedule:
-    # GitHub uses UTC (IST = UTC + 5:30). GitHub can delay or even skip a scheduled
-    # run when it is busy, so the job tries every 15 minutes from 8:17 PM to 10:17 PM IST,
-    # Mon-Fri. Only the first run that finds today's NSE file sends a message; the
-    # rest see it was already sent and stay quiet. Odd minutes avoid GitHub's busiest times.
-    - cron: "47 14 * * 1-5"
-    - cron: "2,17,32,47 15 * * 1-5"
-    - cron: "2,17,32,47 16 * * 1-5"
-    # Morning reminder, 8:30 AM IST. Tries start at 7:32 AM IST because GitHub often runs
-    # late; an early run waits until 8:30, and only one of them sends.
-    - cron: "2,17,32,47 2 * * 1-5"
-    - cron: "2,17,32 3 * * 1-5"
-    # GitHub skipped the whole morning on 29 Dec 2026, so an outside timer also starts this workflow
-    # at about 8:22 AM IST with "morning" ticked. The lines above stay as the backup.
   workflow_dispatch:
-    inputs:
-      morning:
-        description: "Send this morning's 8:30 AM reminder, unless it was already sent"
-        type: boolean
-        default: false
-      check_only:
-        description: "Only test that NSE can be downloaded"
-        type: boolean
-        default: true
-      page_only:
-        description: "Update the page without sending Telegram"
-        type: boolean
-        default: false
-      sample_only:
-        description: "Send a sample message to your own chat only (page not changed)"
-        type: boolean
-        default: false
-
-# One run at a time, so two late runs can't both send.
 concurrency:
-  group: daily-nse
-  cancel-in-progress: false
-
-permissions:
-  contents: read
-  pages: write
-  id-token: write
-
+  group: guard-test
 jobs:
   run:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: pip install requests
-      - name: Reuse downloaded NSE files from earlier runs
-        uses: actions/cache@v4
-        with:
-          path: cache
-          key: nse-${{ github.run_id }}
-          restore-keys: nse-
-
-      # Second guard against sending the morning reminder twice, next to the marker on the page.
-      # Runs never overlap (see concurrency), so this always sees what the run before it saved.
       - id: day
         run: echo "ist=$(TZ=Asia/Kolkata date +%F)" >> "$GITHUB_OUTPUT"
-      - name: Was this morning's reminder already sent?
-        id: sent
+      - id: sent
         uses: actions/cache/restore@v4
         with:
           path: morning-sent.txt
-          key: morning-sent-${{ steps.day.outputs.ist }}
-
-      - name: Test NSE download
-        run: python daily_job.py --check
-
-      - name: Build dashboard
-        id: job
-        if: ${{ github.event_name == 'schedule' || inputs.morning == true || (inputs.check_only == false && inputs.sample_only != true) }}
-        env:
-          SCHEDULED: ${{ github.event_name == 'schedule' || inputs.morning == true }}
-          MORNING: ${{ inputs.morning == true }}
-          MORNING_SENT: ${{ steps.sent.outputs.cache-hit == 'true' }}
-          DEFER_SEND: "true"
-          CRON: ${{ github.event.schedule }}
-          PAGE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
-        run: python daily_job.py
-
-      - uses: actions/upload-pages-artifact@v3
-        if: ${{ steps.job.outputs.publish == 'true' }}
-        with:
-          path: site
-      # GitHub sometimes can't find the just-uploaded page right away
-      # ("No artifacts named github-pages were found"), so wait and try once more.
-      - id: deploy_first
-        if: ${{ steps.job.outputs.publish == 'true' }}
-        continue-on-error: true
-        uses: actions/deploy-pages@v4
-      - if: ${{ steps.deploy_first.outcome == 'failure' }}
-        run: sleep 30
-      - id: deploy_retry
-        if: ${{ steps.deploy_first.outcome == 'failure' }}
-        uses: actions/deploy-pages@v4
-      - id: deploy
-        if: ${{ steps.job.outputs.publish == 'true' }}
-        run: echo "page_url=${{ steps.deploy_first.outputs.page_url || steps.deploy_retry.outputs.page_url }}" >> "$GITHUB_OUTPUT"
-
-      # Saved just before sending: if sending fails there is no second try, but never a second message.
-      - if: ${{ steps.job.outputs.morning == 'true' }}
+          key: guardtest-${{ steps.day.outputs.ist }}
+      - run: echo "RESULT already sent = ${{ steps.sent.outputs.cache-hit == 'true' }}"
+      - if: ${{ steps.sent.outputs.cache-hit != 'true' }}
         run: date > morning-sent.txt
-      - if: ${{ steps.job.outputs.morning == 'true' }}
+      - if: ${{ steps.sent.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: morning-sent.txt
-          key: morning-sent-${{ steps.day.outputs.ist }}
-
-      # Sent only once the page is live, so the next run sees it was sent and stays quiet.
-      - name: Send Telegram
-        if: ${{ steps.job.outputs.publish == 'true' && inputs.page_only != true }}
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python daily_job.py --send
-
-      - name: Send sample to own chat
-        if: ${{ inputs.sample_only == true }}
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          PAGE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
-        run: python daily_job.py --sample
+          key: guardtest-${{ steps.day.outputs.ist }}
