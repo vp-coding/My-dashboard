@@ -111,16 +111,37 @@ def send_telegram(res, page_url=None, morning=False, text=None):
         print("Telegram not configured; skipping message")
         return
     text = text or telegram_message(res, page_url, morning)
-    failed = 0
-    for chat in chat_ids:  # several people or a channel: comma-separated in the secret
-        r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
-                          data={"chat_id": chat, "text": text, "parse_mode": "HTML",
-                                "disable_web_page_preview": "true"}, timeout=20)
-        ok = r.ok and r.json().get("ok")
-        print(f"Telegram to recipient #{chat_ids.index(chat) + 1}:", "sent" if ok else f"FAILED {r.text[:200]}")
-        failed += 0 if ok else 1
-    if failed == len(chat_ids):
-        raise SystemExit("Telegram: no message could be sent")
+    # Each chat is tried on its own, so one that fails never stops the others.
+    failed = [n for n, chat in enumerate(chat_ids, 1) if not send_to_chat(token, chat, text, n)]
+    if failed:
+        raise SystemExit(f"Telegram: not sent to recipient {', '.join(map(str, failed))}")
+
+
+SEND_WAITS = (0, 5, 20, 60)    # seconds before each try
+
+
+def send_to_chat(token, chat, text, n) -> bool:
+    """Send to one chat, trying again when the connection drops or Telegram is busy. A timeout while waiting
+    for the answer isn't tried again, because the message has probably arrived."""
+    for wait in SEND_WAITS:
+        time.sleep(wait)
+        try:
+            r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                              data={"chat_id": chat, "text": text, "parse_mode": "HTML",
+                                    "disable_web_page_preview": "true"}, timeout=20)
+        except requests.ReadTimeout:
+            print(f"Telegram to recipient #{n}: no answer, may have arrived")
+            return False
+        except requests.RequestException as e:    # its text would show the bot's address, so only the type
+            print(f"Telegram to recipient #{n}: {type(e).__name__}")
+            continue
+        if r.ok:
+            print(f"Telegram to recipient #{n}: sent")
+            return True
+        print(f"Telegram to recipient #{n}: FAILED {r.text[:200]}")
+        if r.status_code != 429 and r.status_code < 500:
+            return False
+    return False
 
 
 def set_output(publish: bool, morning: bool = False):
